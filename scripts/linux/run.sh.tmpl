@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# LDAPLens launcher for Linux. Stamped by scripts/release.sh.
+# Downloads one pinned binary, verifies it, runs it, then removes it.
+# Arguments pass through: curl ... | bash -s -- --target dc01
+
+main() {
+  set -euo pipefail
+  umask 077
+
+  local version="@VERSION@"
+  local base="${LDAPLENS_BASE_URL:-https://github.com/@REPO@/releases/download/@VERSION@}"
+  local proto="=https"
+  # An override is for mirrors and tests. The pinned hash still applies.
+  [ -n "${LDAPLENS_BASE_URL:-}" ] && proto="=https,http"
+
+  [ "$(uname -s)" = "Linux" ] || { echo "ldaplens: Linux only" >&2; return 2; }
+  local arch want
+  case "$(uname -m)" in
+    x86_64|amd64)  arch=amd64; want="@SHA_LINUX_AMD64@" ;;
+    aarch64|arm64) arch=arm64; want="@SHA_LINUX_ARM64@" ;;
+    *) echo "ldaplens: unsupported architecture $(uname -m)" >&2; return 2 ;;
+  esac
+
+  local tool
+  for tool in curl sha256sum mktemp; do
+    command -v "$tool" >/dev/null || { echo "ldaplens: $tool is required" >&2; return 2; }
+  done
+
+  # Global so the exit trap can still see it.
+  workdir="$(mktemp -d)"
+  trap 'rm -rf -- "$workdir"' EXIT
+
+  local name="ldaplens-linux-$arch"
+  echo "ldaplens: downloading $version $arch"
+  curl -fsSL --proto "$proto" --tlsv1.2 -o "$workdir/$name" "$base/$name" ||
+    { echo "ldaplens: download failed" >&2; return 2; }
+  echo "$want  $workdir/$name" | sha256sum -c --status ||
+    { echo "ldaplens: checksum mismatch, not running" >&2; return 2; }
+  chmod 700 "$workdir/$name"
+
+  local out code=0
+  out="$PWD/ldaplens-reports-$(date +%Y%m%d-%H%M%S)"
+  # A later --output from the caller overrides this default.
+  "$workdir/$name" --output "$out" "$@" </dev/null || code=$?
+  return "$code"
+}
+
+# Wrapped in main so a truncated download runs nothing.
+main "$@"

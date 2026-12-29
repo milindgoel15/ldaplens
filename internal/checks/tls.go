@@ -1,0 +1,161 @@
+package checks
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	"ldaplens-audit/internal/ldapwire"
+	"ldaplens-audit/internal/models"
+)
+
+// errStartTLS marks a failure before the TLS handshake began.
+var errStartTLS = errors.New("StartTLS request failed")
+
+// handshake opens a new connection, upgrades it if the endpoint needs that,
+// and completes TLS. LDAPS endpoints never receive a StartTLS request.
+//
+// Verification is disabled here on purpose: certificate problems are analyzed
+// separately so they cannot hide protocol results. No secrets are ever sent.
+func handshake(ctx context.Context, ep Endpoint, timeout time.Duration, cfg *tls.Config) (*tls.Conn, func(), error) {
+	conn, closer, err := dial(ctx, ep.Address(), timeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ep.Mode == ModeLDAP {
+		if err := ldapwire.StartTLS(conn); err != nil {
+			closer()
+			return nil, nil, fmt.Errorf("%w: %w", errStartTLS, err)
+		}
+	}
+	cfg.InsecureSkipVerify = true
+	if net.ParseIP(ep.ServerName) == nil {
+		cfg.ServerName = ep.ServerName
+	}
+	tc := tls.Client(conn, cfg)
+	if err := tc.HandshakeContext(ctx); err != nil {
+		closer()
+		return nil, nil, err
+	}
+	return tc, closer, nil
+}
+
+// remoteAlert returns the TLS alert sent by the server, if there was one.
+func remoteAlert(err error) (string, bool) {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "remote error" {
+		return op.Err.Error(), true
+	}
+	return "", false
+}
+
+func allSuiteIDs() []uint16 {
+	var ids []uint16
+	for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+		ids = append(ids, s.ID)
+	}
+	return ids
+}
+
+const closedDetail = "server closed the connection without a TLS alert"
+
+const (
+	accepted     = "accepted"
+	refused      = "refused"
+	inconclusive = "inconclusive"
+)
+
+// probe attempts a handshake restricted to cfg and says how it ended.
+func probe(ctx context.Context, ep Endpoint, timeout time.Duration, cfg *tls.Config) (string, string) {
+	tc, closer, err := handshake(ctx, ep, timeout, cfg)
+	if err == nil {
+		defer closer()
+		return accepted, tls.CipherSuiteName(tc.ConnectionState().CipherSuite)
+	}
+	if alert, ok := remoteAlert(err); ok {
+		return refused, alert
+	}
+	if kind := classifyNetError(err); kind == "closed by server" || kind == "reset" {
+		return inconclusive, closedDetail
+	}
+	return inconclusive, err.Error()
+}
+
+func checkProtocols(ctx context.Context, r *recorder, ep Endpoint, timeout time.Duration) {
+	for _, v := range []struct {
+		id, name string
+		version  uint16
+	}{
+		{"tls.version.10", "TLS 1.0", tls.VersionTLS10},
+		{"tls.version.11", "TLS 1.1", tls.VersionTLS11},
+		{"tls.version.12", "TLS 1.2", tls.VersionTLS12},
+		{"tls.version.13", "TLS 1.3", tls.VersionTLS13},
+	} {
+		cfg := &tls.Config{MinVersion: v.version, MaxVersion: v.version}
+		if v.version < tls.VersionTLS13 {
+			cfg.CipherSuites = allSuiteIDs()
+		}
+		outcome, detail := probe(ctx, ep, timeout, cfg)
+		e := ev("tls probe", "%s %s: %s", v.name, outcome, detail)
+		add := func(st models.Status, msg string, p *problem) {
+			r.add(v.id, "tls", v.name, st, msg, p, e)
+		}
+		legacy := v.version < tls.VersionTLS12
+		switch {
+		case legacy && detail == closedDetail:
+			add(models.StatusInfo, "likely disabled; server closed the connection", nil)
+		case outcome == inconclusive:
+			add(models.StatusInfo, "could not be determined", nil)
+		case legacy && outcome == accepted:
+			add("", "legacy protocol accepted", &problem{
+				severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
+				explanation: v.name + " is deprecated by RFC 8996.",
+				cause:       "The server still enables legacy protocols.",
+				remediation: "Disable " + v.name + " after confirming no client needs it.",
+			})
+		case legacy:
+			add(models.StatusPass, "not negotiated", nil)
+		case outcome == accepted:
+			add(models.StatusPass, "negotiated", nil)
+		case v.version == tls.VersionTLS13:
+			add(models.StatusInfo, "not offered by server", nil)
+		default:
+			add("", "not offered by server", &problem{
+				severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
+				explanation: "Many current clients require TLS 1.2 or later.",
+				cause:       "TLS 1.2 is disabled, unsupported, or has no usable cipher.",
+				remediation: "Enable TLS 1.2 in the server's TLS configuration.",
+			})
+		}
+	}
+}
+
+// checkWeakCiphers offers only the weak suites Go implements. A refusal says
+// nothing about weak suites Go cannot offer.
+func checkWeakCiphers(ctx context.Context, r *recorder, ep Endpoint, timeout time.Duration) {
+	var ids []uint16
+	for _, s := range tls.InsecureCipherSuites() {
+		ids = append(ids, s.ID)
+	}
+	outcome, detail := probe(ctx, ep, timeout, &tls.Config{
+		MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS12, CipherSuites: ids,
+	})
+	e := ev("tls probe", "%d weak suites offered; %s: %s", len(ids), outcome, detail)
+	switch outcome {
+	case accepted:
+		r.add("tls.weak_ciphers", "tls", "Weak ciphers", "", "weak suite accepted: "+detail, &problem{
+			severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
+			explanation: "The server negotiated a weak suite. It may lack forward secrecy.",
+			cause:       "The configured cipher list is too permissive.",
+			remediation: "Restrict the server to AEAD suites with forward secrecy.",
+		}, e)
+	case refused:
+		r.add("tls.weak_ciphers", "tls", "Weak ciphers", models.StatusPass,
+			"none of the tested weak suites accepted (partial coverage)", nil, e)
+	default:
+		r.add("tls.weak_ciphers", "tls", "Weak ciphers", models.StatusInfo, "could not be determined", nil, e)
+	}
+}
