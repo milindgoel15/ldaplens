@@ -3,7 +3,7 @@ package models
 import "time"
 
 const (
-	SchemaVersion = "1.0"
+	SchemaVersion = "1.1"
 	ProductName   = "LDAPLens"
 )
 
@@ -33,6 +33,7 @@ type Report struct {
 	System           System            `json:"system"`
 	Summary          Summary           `json:"summary"`
 	Checks           []Check           `json:"checks"`
+	Certificates     []Certificate     `json:"certificates"`
 	Findings         []Finding         `json:"findings"`
 	Recommendations  []Recommendation  `json:"recommendations"`
 	CollectionErrors []CollectionError `json:"collection_errors"`
@@ -49,6 +50,7 @@ func NewReport(version string, now time.Time) *Report {
 		},
 		System:           System{DirectoryServices: []DirectoryService{}},
 		Checks:           []Check{},
+		Certificates:     []Certificate{},
 		Findings:         []Finding{},
 		Recommendations:  []Recommendation{},
 		CollectionErrors: []CollectionError{},

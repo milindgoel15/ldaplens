@@ -12,6 +12,8 @@ type Result struct {
 	Checks   []models.Check
 	Findings []models.Finding
 	Errors   []models.CollectionError
+
+	Certificates []models.Certificate
 }
 
 // Collector gathers read-only data. Implementations must honor ctx and

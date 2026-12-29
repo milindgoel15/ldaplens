@@ -17,6 +17,7 @@ type Probe struct {
 	Trust    Trust
 	Timeout  time.Duration // per network operation
 	Now      func() time.Time
+	Deep     bool // also enumerate TLS 1.2 cipher suites
 }
 
 func (p Probe) Name() string { return "probe " + p.Endpoint.String() }
@@ -29,7 +30,8 @@ func (p Probe) Collect(ctx context.Context, _ models.System) (collectors.Result,
 	}
 	r := &recorder{scope: ep.String(), evidence: []models.Evidence{ev("viewpoint", "%s", viewpoint)}}
 
-	if !checkTCP(ctx, r, ep, p.Timeout) {
+	// Discovery already proved that automatic ports are open.
+	if !ep.Auto && !checkTCP(ctx, r, ep, p.Timeout) {
 		r.add("tls.handshake", "tls", "TLS handshake", models.StatusSkipped, "TCP connection failed", nil)
 		r.add("ldap.rootdse", "ldap", "LDAP RootDSE", models.StatusSkipped, "TCP connection failed", nil)
 		return r.result, ctx.Err()
@@ -70,6 +72,9 @@ func (p Probe) tls(ctx context.Context, r *recorder) {
 	}
 	checkProtocols(ctx, r, ep, p.Timeout)
 	checkWeakCiphers(ctx, r, ep, p.Timeout)
+	if p.Deep {
+		checkCipherSupport(ctx, r, ep, p.Timeout)
+	}
 }
 
 func (p Probe) tlsFailure(r *recorder, err error) {

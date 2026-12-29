@@ -224,12 +224,12 @@ func TestRefused(t *testing.T) {
 
 func TestParseTarget(t *testing.T) {
 	for in, want := range map[string]string{
-		"dc01":              "ldap://dc01:389 ldaps://dc01:636",
+		"dc01":              "ldap://dc01:389 ldaps://dc01:636 ldap://dc01:3268 ldaps://dc01:3269",
 		"dc01:636":          "ldaps://dc01:636",
 		"dc01:3268":         "ldap://dc01:3268",
 		"ldaps://dc01":      "ldaps://dc01:636",
 		"ldap://dc01:10389": "ldap://dc01:10389",
-		"::1":               "ldap://[::1]:389 ldaps://[::1]:636",
+		"::1":               "ldap://[::1]:389 ldaps://[::1]:636 ldap://[::1]:3268 ldaps://[::1]:3269",
 		"ldaps://[::1]:636": "ldaps://[::1]:636",
 		"dc01:1234":         "",
 		"ldap://u:p@dc01":   "",
@@ -245,6 +245,99 @@ func TestParseTarget(t *testing.T) {
 		}
 		if strings.Join(got, " ") != want || (want == "") != (err != nil) {
 			t.Errorf("%q: %v %v", in, got, err)
+		}
+	}
+}
+
+func TestDiscover(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	open := l.Addr().(*net.TCPAddr).Port
+	eps := []Endpoint{{Host: "127.0.0.1", Port: open, Mode: ModeLDAP, Auto: true}}
+	got := Discover(context.Background(), "127.0.0.1", eps, time.Second, true)
+	if len(got.Probe) != 1 || len(got.Result.Findings) != 1 { // open, but no LDAPS
+		t.Fatalf("%+v", got)
+	}
+	l.Close()
+	for required, findings := range map[bool]int{true: 1, false: 0} {
+		got = Discover(context.Background(), "127.0.0.1", eps, time.Second, required)
+		if len(got.Probe) != 0 || len(got.Result.Findings) != findings {
+			t.Errorf("required=%v: %+v", required, got)
+		}
+	}
+}
+
+func TestCertificateRoles(t *testing.T) {
+	root := issue(t, nil, authority("root"))
+	inter := issue(t, root, authority("intermediate"))
+	leaf := issue(t, inter, server("dc.test"))
+	for _, c := range []struct {
+		served []*ca
+		want   string
+	}{
+		{[]*ca{inter, root}, "server+ intermediate+ root+"},
+		{[]*ca{inter}, "server+ intermediate+ root-"},
+	} {
+		chain := []*x509.Certificate{leaf.cert}
+		for _, s := range c.served {
+			chain = append(chain, s.cert)
+		}
+		pool := x509.NewCertPool()
+		pool.AddCert(root.cert)
+		r := &recorder{scope: "x"}
+		analyzeChain(r, Endpoint{ServerName: "dc.test"}, chain, Trust{Roots: pool}, time.Now())
+		var got []string
+		for _, info := range r.result.Certificates {
+			mark := "-"
+			if info.Served {
+				mark = "+"
+			}
+			got = append(got, info.Role+mark)
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("got %v want %s", got, c.want)
+		}
+	}
+}
+
+func TestExpiringIntermediate(t *testing.T) {
+	soon := authority("intermediate")
+	soon.NotBefore, soon.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(10*24*time.Hour)
+	root := issue(t, nil, authority("root"))
+	inter := issue(t, root, soon)
+	r := &recorder{scope: "x"}
+	checkIssuerValidity(r, []*x509.Certificate{inter.cert, root.cert}, time.Now())
+	if len(r.result.Findings) != 1 || r.result.Findings[0].Severity != models.SeverityWarning {
+		t.Fatalf("%+v", r.result.Findings)
+	}
+}
+
+func TestPrivateCAWithSystemTrust(t *testing.T) {
+	root := issue(t, nil, authority("root"))
+	inter := issue(t, root, authority("intermediate"))
+	leaf := issue(t, inter, server("dc.test"))
+	other := issue(t, nil, authority("other"))
+	self := issue(t, nil, server("dc.test"))
+	for name, c := range map[string]struct {
+		chain []*ca
+		want  models.Status
+	}{
+		"full private chain": {[]*ca{leaf, inter, root}, models.StatusInfo},
+		"root not served":    {[]*ca{leaf, inter}, models.StatusWarning},
+		"wrong root served":  {[]*ca{leaf, inter, other}, models.StatusFail},
+		"self signed":        {[]*ca{self}, models.StatusWarning},
+	} {
+		var chain []*x509.Certificate
+		for _, x := range c.chain {
+			chain = append(chain, x.cert)
+		}
+		r := &recorder{scope: "x"}
+		checkTrust(r, chain, Trust{Source: "system"}, time.Now())
+		if got := r.result.Checks[0]; got.Status != c.want {
+			t.Errorf("%s: %s %s, want %s", name, got.Status, got.Message, c.want)
 		}
 	}
 }

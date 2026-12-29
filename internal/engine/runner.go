@@ -37,6 +37,7 @@ func (r Runner) Run(ctx context.Context, rep *models.Report) {
 		res, err := runOne(ctx, c, rep.System, timeout)
 		rep.Checks = append(rep.Checks, res.Checks...)
 		rep.Findings = append(rep.Findings, res.Findings...)
+		rep.Certificates = append(rep.Certificates, res.Certificates...)
 		rep.CollectionErrors = append(rep.CollectionErrors, res.Errors...)
 		if err != nil {
 			rep.CollectionErrors = append(rep.CollectionErrors,

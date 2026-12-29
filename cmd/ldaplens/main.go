@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
+	"slices"
 	"syscall"
 	"time"
 
@@ -23,29 +25,32 @@ import (
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".
-var version = "0.2.0-dev"
+var version = "0.3.1-dev"
 
 const (
 	exitOK        = 0
 	exitFindings  = 1
 	exitError     = 2
+	exitDeclined  = 3
 	exitCancelled = 130
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, platform.Detect)
+	code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, platform.Detect)
 	stop()
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer, detect func() platform.Result) int {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, detect func() platform.Result) int {
 	fs := flag.NewFlagSet("ldaplens", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	output := fs.String("output", ".", "directory for reports")
+	output := fs.String("output", reporting.DefaultDir, "directory for reports")
 	format := fs.String("format", "json", "report format: json (html is not yet implemented)")
-	deep := fs.Bool("deep", false, "deeper inspection (no extra checks yet)")
+	deep := fs.Bool("deep", false, "also enumerate TLS 1.2 cipher suites")
+	yes := fs.Bool("yes", false, "accept the security notice without prompting")
+	planOnly := fs.Bool("plan", false, "print planned operations and exit")
 	showVersion := fs.Bool("version", false, "print version and exit")
 
 	timeout := fs.Duration("timeout", 5*time.Second, "timeout for each network operation")
@@ -98,13 +103,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, detect fu
 			return exitError
 		}
 	}
+	fmt.Fprintf(stdout, "%s\nVersion %s\n", models.ProductName, version)
+	printNotice(stdout, notice{targets: targets, deep: *deep, output: *output, caFile: *caFile, goos: runtime.GOOS})
+	if *planOnly {
+		return exitOK
+	}
+	if !*yes {
+		ok, err := confirm(ctx, stdin, stdout)
+		if ctx.Err() != nil {
+			return exitCancelled
+		}
+		if err != nil || !ok {
+			fmt.Fprintln(stderr, "Not confirmed. Nothing was tested. Use --yes for unattended runs.")
+			return exitDeclined
+		}
+	}
 	trust, err := loadTrust(*caFile)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return exitError
 	}
 
-	fmt.Fprintf(stdout, "%s\nVersion %s\nDetecting environment...\n", models.ProductName, version)
+	fmt.Fprintln(stdout, "Detecting environment...")
 	det := detect()
 	rep := models.NewReport(version, time.Now())
 	rep.Metadata.Deep = *deep
@@ -113,30 +133,32 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, detect fu
 	rep.Checks = append(rep.Checks, engine.EnvironmentChecks(det.System)...)
 	rep.Checks = append(rep.Checks, engine.PendingChecks()...)
 
+	required := true
 	if len(targets) == 0 {
-		targets = localEndpoints(det.System)
+		name := det.System.Hostname
+		if name == "" {
+			name = "localhost"
+		}
+		targets = checks.StandardEndpoints("127.0.0.1", name, true)
+		// Closed ports are only a problem where a directory service exists.
+		required = len(det.System.DirectoryServices) > 0
 	}
+	fmt.Fprintln(stdout, "Testing LDAP endpoints...")
 	var list []collectors.Collector
-	if len(targets) == 0 {
-		rep.Checks = append(rep.Checks, models.Check{
-			ID: "network", Title: "Network diagnostics", Category: "network",
-			Status: models.StatusSkipped, Message: "no local directory service; use --target",
-		})
-	} else {
-		fmt.Fprintln(stdout, "Testing LDAP endpoints...")
-		hosts := map[string]bool{}
-		for _, ep := range targets {
-			if !hosts[ep.Host] {
-				hosts[ep.Host] = true
-				list = append(list, checks.DNS{Host: ep.Host, Timeout: *timeout})
-			}
-		}
-		for _, ep := range targets {
-			list = append(list, checks.Probe{Endpoint: ep, Trust: trust, Timeout: *timeout, Now: time.Now})
+	for _, host := range hostsOf(targets) {
+		list = append(list, checks.DNS{Host: host, Timeout: *timeout})
+		found := checks.Discover(ctx, host, targets, *timeout, required)
+		rep.Checks = append(rep.Checks, found.Result.Checks...)
+		rep.Findings = append(rep.Findings, found.Result.Findings...)
+		for _, ep := range found.Probe {
+			list = append(list, checks.Probe{Endpoint: ep, Trust: trust, Timeout: *timeout, Now: time.Now, Deep: *deep})
 		}
 	}
-	// Each endpoint makes about eight connections.
-	engine.Runner{Collectors: list, Timeout: 10**timeout + 10*time.Second}.Run(ctx, rep)
+	perEndpoint := 10**timeout + 10*time.Second
+	if *deep {
+		perEndpoint += time.Duration(len(checks.TLS12Suites())) * *timeout
+	}
+	engine.Runner{Collectors: list, Timeout: perEndpoint}.Run(ctx, rep)
 	analysis.Apply(rep)
 
 	for _, c := range rep.Checks {
@@ -144,9 +166,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, detect fu
 			fmt.Fprintf(stdout, "[%s] %s: %s\n", c.Status, c.Title, c.Message)
 		}
 	}
-	if *deep {
-		fmt.Fprintln(stdout, "Note: --deep adds no checks in this version.")
-	}
+	printCertificates(stdout, rep.Certificates)
 
 	path, err := reporting.WriteJSON(*output, rep)
 	if err != nil {
@@ -160,6 +180,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, detect fu
 	}
 	fmt.Fprintf(stdout, "%s\nResults:\n  Passed:   %d\n  Failed:   %d\n  Warnings: %d\n  Skipped:  %d\n  Errors:   %d\nReport:\n  %s\n",
 		headline, s.Passed, s.Failed, s.Warnings, s.Skipped, s.Errors, path)
+	fmt.Fprintln(stdout, "Treat the report as sensitive infrastructure data.")
 
 	if len(rep.Findings) > 0 {
 		fmt.Fprintln(stdout, "Findings:")
@@ -180,28 +201,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, detect fu
 
 const maxEndpoints = 16
 
-// localEndpoints returns what to probe when no target was given.
-func localEndpoints(s models.System) []checks.Endpoint {
-	var ports []int
-	for _, d := range s.DirectoryServices {
-		switch d.Type {
-		case models.DirOpenLDAP:
-			ports = []int{389, 636}
-		case models.DirActiveDirectory:
-			ports = []int{389, 636, 3268, 3269}
+// hostsOf returns each target host once, in order.
+func hostsOf(targets []checks.Endpoint) []string {
+	var out []string
+	for _, ep := range targets {
+		if !slices.Contains(out, ep.Host) {
+			out = append(out, ep.Host)
 		}
-	}
-	name := s.Hostname
-	if name == "" {
-		name = "localhost"
-	}
-	var out []checks.Endpoint
-	for _, p := range ports {
-		mode := checks.ModeLDAP
-		if p == 636 || p == 3269 {
-			mode = checks.ModeLDAPS
-		}
-		out = append(out, checks.Endpoint{Host: "127.0.0.1", ServerName: name, Port: p, Mode: mode, Local: true})
 	}
 	return out
 }

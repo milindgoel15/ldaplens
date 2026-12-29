@@ -2,16 +2,19 @@ package checks
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
 
 	"ldaplens-audit/internal/models"
+	"ldaplens-audit/internal/platform"
 )
 
 const expiryWarning = 30 * 24 * time.Hour
@@ -22,32 +25,46 @@ type Trust struct {
 	Source string
 }
 
-func describe(i int, c *x509.Certificate) []models.Evidence {
-	src := fmt.Sprintf("served certificate %d", i)
-	sans := append([]string{}, c.DNSNames...)
+func roleOf(position int, c *x509.Certificate) string {
+	switch {
+	case position == 0:
+		return models.RoleServer
+	case c.IsCA && bytes.Equal(c.RawSubject, c.RawIssuer):
+		return models.RoleRoot
+	case c.IsCA:
+		return models.RoleIntermediate
+	}
+	return models.RoleOther
+}
+
+func certificateInfo(endpoint string, position int, role string, served bool, c *x509.Certificate, now time.Time) models.Certificate {
+	sans := []string{}
+	for _, n := range c.DNSNames {
+		sans = append(sans, platform.Clean(n))
+	}
 	for _, ip := range c.IPAddresses {
 		sans = append(sans, ip.String())
 	}
-	var eku []string
+	usages := []string{}
 	for _, u := range c.ExtKeyUsage {
-		eku = append(eku, u.String())
+		usages = append(usages, u.String())
 	}
 	for _, u := range c.UnknownExtKeyUsage {
-		eku = append(eku, u.String())
+		usages = append(usages, u.String())
 	}
 	key := c.PublicKeyAlgorithm.String()
-	if k, ok := c.PublicKey.(*rsa.PublicKey); ok {
+	switch k := c.PublicKey.(type) {
+	case *rsa.PublicKey:
 		key = fmt.Sprintf("RSA %d", k.N.BitLen())
+	case *ecdsa.PublicKey:
+		key = "ECDSA " + k.Curve.Params().Name
 	}
-	return []models.Evidence{
-		ev(src, "subject: %s", c.Subject),
-		ev(src, "issuer: %s", c.Issuer),
-		ev(src, "serial: %s", c.SerialNumber.Text(16)),
-		ev(src, "valid: %s to %s", c.NotBefore.UTC().Format(time.RFC3339), c.NotAfter.UTC().Format(time.RFC3339)),
-		ev(src, "SAN: %s", strings.Join(sans, ", ")),
-		ev(src, "EKU: %s", strings.Join(eku, ", ")),
-		ev(src, "key: %s, signature: %s", key, c.SignatureAlgorithm),
-		ev(src, "SHA-256: %x", sha256.Sum256(c.Raw)),
+	return models.Certificate{
+		Endpoint: endpoint, Position: position, Role: role, Served: served,
+		Subject: platform.Clean(c.Subject.String()), Issuer: platform.Clean(c.Issuer.String()),
+		Serial: c.SerialNumber.Text(16), NotBefore: c.NotBefore.UTC(), NotAfter: c.NotAfter.UTC(),
+		DaysLeft: int(math.Floor(c.NotAfter.Sub(now).Hours() / 24)), SANs: sans, Usages: usages,
+		Key: key, Signature: c.SignatureAlgorithm.String(), SHA256: fmt.Sprintf("%x", sha256.Sum256(c.Raw)),
 	}
 }
 
@@ -58,14 +75,17 @@ func analyzeChain(r *recorder, ep Endpoint, chain []*x509.Certificate, trust Tru
 		return
 	}
 	leaf := chain[0]
-	var inventory []models.Evidence
+	var roles []string
 	for i, c := range chain {
-		inventory = append(inventory, describe(i, c)...)
+		info := certificateInfo(ep.String(), i, roleOf(i, c), true, c, now)
+		r.result.Certificates = append(r.result.Certificates, info)
+		roles = append(roles, info.Role)
 	}
 	r.add("cert.presented", "certificate", "Certificate inventory", models.StatusInfo,
-		fmt.Sprintf("%d certificate(s) served", len(chain)), nil, inventory...)
+		"served: "+strings.Join(roles, ", "), nil)
 
 	checkValidity(r, leaf, now)
+	checkIssuerValidity(r, chain[1:], now)
 	checkName(r, ep, leaf)
 	checkUsage(r, leaf)
 	checkStrength(r, chain)
@@ -100,6 +120,28 @@ func checkValidity(r *recorder, leaf *x509.Certificate, now time.Time) {
 		}, e)
 	default:
 		r.add(id, "certificate", title, models.StatusPass, "within validity period", nil, e)
+	}
+}
+
+// checkIssuerValidity covers the served CA certificates, not only the leaf.
+func checkIssuerValidity(r *recorder, issuers []*x509.Certificate, now time.Time) {
+	for i, c := range issuers {
+		left := c.NotAfter.Sub(now)
+		if left >= expiryWarning {
+			continue
+		}
+		p := &problem{
+			severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
+			explanation: "Clients may reject chains through an expired CA certificate.",
+			cause:       "The served CA certificate is due for renewal.",
+			remediation: "Renew the CA certificate and serve the new chain.",
+		}
+		msg := "served CA certificate expires within 30 days"
+		if left < 0 {
+			p.severity, msg = models.SeverityHigh, "served CA certificate has expired"
+		}
+		r.add(fmt.Sprintf("cert.issuer_validity.%d", i+1), "certificate", "CA certificate validity", "", msg, p,
+			ev("served chain", "%s expires %s", c.Subject, c.NotAfter.UTC().Format(time.RFC3339)))
 	}
 }
 
@@ -188,6 +230,11 @@ func checkTrust(r *recorder, chain []*x509.Certificate, trust Trust, now time.Ti
 	view := ev("trust store", "%s", trust.Source)
 
 	if err == nil {
+		// Show the trust anchor even when the server did not send it.
+		if root := chains[0][len(chains[0])-1]; !slices.ContainsFunc(chain, root.Equal) {
+			r.result.Certificates = append(r.result.Certificates,
+				certificateInfo(r.scope, len(chain), models.RoleRoot, false, root, now))
+		}
 		// Windows can fetch or cache intermediates the server never sent.
 		if missing := unserved(chains, chain); missing != "" {
 			r.add(id, "certificate", title, "", "server does not send an intermediate", &problem{
@@ -214,6 +261,11 @@ func checkTrust(r *recorder, chain []*x509.Certificate, trust Trust, now time.Ti
 	}
 
 	top := chain[len(chain)-1]
+	// Without --ca-file, an unknown issuer is often just a private CA.
+	if trust.Roots == nil {
+		privateCA(r, chain, at, view)
+		return
+	}
 	p := &problem{
 		severity: models.SeverityHigh, confidence: models.ConfidenceProbable,
 		explanation: "No path leads from the served certificate to a trusted root.",
@@ -232,6 +284,48 @@ func checkTrust(r *recorder, chain []*x509.Certificate, trust Trust, now time.Ti
 	}
 	r.add(id, "certificate", title, "", msg, p, view,
 		ev("chain", "last served issuer: %s", top.Issuer), ev("x509", "%v", err))
+}
+
+// privateCA judges a chain the system store does not know. It fails only a
+// chain that is provably broken, never merely a private one.
+func privateCA(r *recorder, chain []*x509.Certificate, at time.Time, view models.Evidence) {
+	const id, title = "cert.chain", "Certificate chain"
+	leaf, top := chain[0], chain[len(chain)-1]
+	selfSigned := bytes.Equal(top.RawSubject, top.RawIssuer)
+	issuer := ev("chain", "last served issuer: %s", top.Issuer)
+	p := &problem{
+		severity: models.SeverityWarning, confidence: models.ConfidencePossible,
+		explanation: "This host does not know the issuer, so the chain is unverified.",
+		cause:       "A private CA whose root is not served, or a missing intermediate.",
+		remediation: "Rerun with --ca-file pointing to your root CA certificate.",
+	}
+	switch {
+	case selfSigned && len(chain) == 1:
+		p.confidence = models.ConfidenceConfirmed
+		p.explanation = "The server certificate is self-signed. Each client must trust it."
+		p.cause = "No certificate authority issued it."
+		p.remediation = "Issue the certificate from a CA your clients trust."
+		r.add(id, "certificate", title, "", "self-signed server certificate", p, view, issuer)
+	case selfSigned:
+		roots, inter := x509.NewCertPool(), x509.NewCertPool()
+		roots.AddCert(top)
+		for _, c := range chain[1 : len(chain)-1] {
+			inter.AddCert(c)
+		}
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: at,
+			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+			p.severity, p.confidence = models.SeverityHigh, models.ConfidenceConfirmed
+			p.explanation = "The served certificates do not form a valid chain."
+			p.cause = "Wrong, expired or unrelated CA certificates are served."
+			p.remediation = "Correct the certificate or its issuing chain."
+			r.add(id, "certificate", title, "", "served chain is broken", p, view, issuer, ev("x509", "%v", err))
+			return
+		}
+		r.add(id, "certificate", title, models.StatusInfo,
+			"private CA: chain is valid, this host does not trust the root", nil, view, issuer)
+	default:
+		r.add(id, "certificate", title, "", "cannot verify: issuer unknown to this host", p, view, issuer)
+	}
 }
 
 // unserved names an intermediate every verified chain needed but the server

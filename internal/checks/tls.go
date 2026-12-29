@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
+	"strings"
 	"time"
 
 	"ldaplens-audit/internal/ldapwire"
@@ -158,4 +160,39 @@ func checkWeakCiphers(ctx context.Context, r *recorder, ep Endpoint, timeout tim
 	default:
 		r.add("tls.weak_ciphers", "tls", "Weak ciphers", models.StatusInfo, "could not be determined", nil, e)
 	}
+}
+
+// TLS12Suites lists the suites deep mode tests one at a time.
+func TLS12Suites() []uint16 {
+	var ids []uint16
+	for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+		if slices.Contains(s.SupportedVersions, tls.VersionTLS12) {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
+// checkCipherSupport offers each TLS 1.2 suite alone. Go cannot choose TLS 1.3
+// suites, and cannot offer suites it does not implement.
+func checkCipherSupport(ctx context.Context, r *recorder, ep Endpoint, timeout time.Duration) {
+	ids := TLS12Suites()
+	var ok, unknown []string
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		outcome, _ := probe(ctx, ep, timeout, &tls.Config{
+			MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{id},
+		})
+		switch outcome {
+		case accepted:
+			ok = append(ok, tls.CipherSuiteName(id))
+		case inconclusive:
+			unknown = append(unknown, tls.CipherSuiteName(id))
+		}
+	}
+	r.add("tls.ciphers", "tls", "Cipher compatibility", models.StatusInfo,
+		fmt.Sprintf("%d of %d TLS 1.2 suites accepted, %d undetermined", len(ok), len(ids), len(unknown)), nil,
+		ev("accepted", "%s", strings.Join(ok, " ")), ev("undetermined", "%s", strings.Join(unknown, " ")))
 }

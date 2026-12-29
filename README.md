@@ -1,34 +1,41 @@
 # LDAPLens
 
+- **Read-only by design.**
+- **Verifiable before execution.** See [SECURITY.md](SECURITY.md).
+- **No credential or private key collection.**
+
+It prints a security notice and asks before testing.
+Unattended runs need `--yes`.
+
 Read-only diagnostic agent for Active Directory and OpenLDAP.
 
 **Status: Phase 2. Active network checks work. Server configuration is not inspected.**
 
 ## Run on a server
 
-Replace `milindgoel15/ldaplens` with your public repository.
+Replace `OWNER/REPO` with your public repository.
 
 Linux:
 
 ```sh
-curl -fsSL https://github.com/milindgoel15/ldaplens/releases/latest/download/run.sh | bash
-curl -fsSL https://github.com/milindgoel15/ldaplens/releases/latest/download/run.sh | bash -s -- --target dc01
+curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/run.sh | bash
+curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/run.sh | bash -s -- --target dc01
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://github.com/milindgoel15/ldaplens/releases/latest/download/run.ps1 | iex
-& ([scriptblock]::Create((irm https://github.com/milindgoel15/ldaplens/releases/latest/download/run.ps1))) --target dc01
+irm https://github.com/OWNER/REPO/releases/latest/download/run.ps1 | iex
+& ([scriptblock]::Create((irm https://github.com/OWNER/REPO/releases/latest/download/run.ps1))) --target dc01
 ```
 
-Reports stay in `ldaplens-reports-<time>`. Linux uses the current folder. Windows uses your home folder.
+Reports are saved as `ldaplens-reports/report-<time>.json`. Linux uses the current folder. Windows uses your home folder.
 
 ## Publish a release
 
 ```sh
-git tag v0.2.0
-git push origin main v0.2.0
+git tag v0.3.1
+git push origin main v0.3.1
 ```
 
 ## Trust model
@@ -36,7 +43,7 @@ git push origin main v0.2.0
 - Each launcher pins one version and its hashes.
 - The hashes catch corrupt or swapped binaries.
 - They do not protect against a compromised repository.
-- Verify origin with `gh attestation verify FILE -R milindgoel15/REPO`.
+- Verify origin with `gh attestation verify FILE -R OWNER/REPO`.
 
 ## Build and test
 
@@ -54,7 +61,8 @@ CGO_ENABLED=0 go build -trimpath -o ldaplens ./cmd/ldaplens
 ./ldaplens --target ldaps://dc01:636 --ca-file root.pem
 ```
 
-Without `--target`, detected local services are probed.
+Without `--target`, local ports 389, 636, 3268, 3269 are tried.
+A bare host name tries the same four.
 
 For Windows, set `GOOS=windows` and add `.exe`.
 
@@ -70,9 +78,11 @@ For Windows, set `GOOS=windows` and add `.exe`.
 | `--server-name N` | Name the certificate must cover. |
 | `--ca-file F` | Trust these roots instead. |
 | `--timeout D` | Per operation. Default 5s. |
-| `--output DIR` | Report directory. Default is current. |
+| `--output DIR` | Report directory. Default `ldaplens-reports`. |
 | `--format json` | Only JSON exists today. |
-| `--deep` | Accepted. No effect yet. |
+| `--deep` | Also test each TLS 1.2 cipher. |
+| `--plan` | Show operations, then exit. |
+| `--yes` | Skip the consent prompt. |
 | `--version` | Print version. |
 
 | Exit code | Meaning |
@@ -80,6 +90,7 @@ For Windows, set `GOOS=windows` and add `.exe`.
 | 0 | No failed checks |
 | 1 | Failed checks |
 | 2 | Usage, collection or report error |
+| 3 | Consent not given |
 | 130 | Cancelled |
 
 Elevation is not needed. No credentials are ever sent.
@@ -89,7 +100,7 @@ Elevation is not needed. No credentials are ever sent.
 | Path | Role |
 |---|---|
 | `cmd/ldaplens` | CLI |
-| `internal/models` | Report schema 1.0 |
+| `internal/models` | Report schema 1.1 |
 | `internal/platform` | Host detection |
 | `internal/collectors` | Collector interface |
 | `internal/engine` | Runner and environment checks |
@@ -120,7 +131,7 @@ Elevation is not needed. No credentials are ever sent.
 - AD service state is unknown until Phase 4.
 - Samba AD detection is not implemented.
 - Containerized directory services may be missed or misattributed.
-- CI and release workflows have not run yet.
+- The release workflow has not run yet.
 - Windows launcher has never run.
 
 ## Roadmap

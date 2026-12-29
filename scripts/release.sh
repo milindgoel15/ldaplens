@@ -16,7 +16,7 @@ for os in linux windows; do
   for arch in amd64 arm64; do
     ext=""
     [ "$os" = windows ] && ext=".exe"
-    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false \
       -ldflags "-s -w -X main.version=${version#v}" \
       -o "dist/ldaplens-$os-$arch$ext" ./cmd/ldaplens
   done

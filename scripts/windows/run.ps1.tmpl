@@ -28,7 +28,7 @@
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $want) {
             throw 'ldaplens: checksum mismatch, not running'
         }
-        $out = Join-Path $HOME ('ldaplens-reports-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $out = Join-Path $HOME 'ldaplens-reports'
         $ErrorActionPreference = 'Continue'
         # PowerShell waits for console programs before continuing.
         & $exe --output $out @args

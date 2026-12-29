@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"ldaplens-audit/internal/models"
@@ -25,18 +26,39 @@ func TestRunExitCodes(t *testing.T) {
 		args []string
 		want int
 	}{
-		{"default", context.Background(), []string{"--output", out}, exitOK},
+		{"default", context.Background(), []string{"--yes", "--output", out}, exitOK},
+		{"plan", context.Background(), []string{"--plan"}, exitOK},
+		{"unconfirmed", context.Background(), []string{"--output", out}, exitDeclined},
 		{"version", context.Background(), []string{"--version"}, exitOK},
 		{"help", context.Background(), []string{"--help"}, exitOK},
 		{"html", context.Background(), []string{"--format", "html"}, exitError},
 		{"bad flag", context.Background(), []string{"--nope"}, exitError},
 		{"extra arg", context.Background(), []string{"x"}, exitError},
-		{"cancelled", cancelled, []string{"--output", out}, exitCancelled},
+		{"cancelled", cancelled, []string{"--yes", "--output", out}, exitCancelled},
 	}
 	for _, tc := range tests {
 		var stdout, stderr bytes.Buffer
-		if got := run(tc.ctx, tc.args, &stdout, &stderr, fake); got != tc.want {
+		if got := run(tc.ctx, tc.args, strings.NewReader(""), &stdout, &stderr, fake); got != tc.want {
 			t.Errorf("%s: exit %d, want %d: %s", tc.name, got, tc.want, stderr.String())
 		}
+	}
+}
+
+func TestConfirm(t *testing.T) {
+	for in, want := range map[string]bool{"y\n": true, "YES\n": true, "n\n": false, "\n": false, "": false} {
+		got, _ := confirm(context.Background(), strings.NewReader(in), &bytes.Buffer{})
+		if got != want {
+			t.Errorf("%q: %v", in, got)
+		}
+	}
+}
+
+func TestDeclinedRunsNothing(t *testing.T) {
+	called := false
+	detect := func() platform.Result { called = true; return fake() }
+	var out bytes.Buffer
+	run(context.Background(), []string{"--target", "example.invalid"}, strings.NewReader("n\n"), &out, &out, detect)
+	if called || strings.Contains(out.String(), "Testing") {
+		t.Errorf("work started without consent:\n%s", out.String())
 	}
 }

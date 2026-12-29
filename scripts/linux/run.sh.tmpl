@@ -38,10 +38,12 @@ main() {
     { echo "ldaplens: checksum mismatch, not running" >&2; return 2; }
   chmod 700 "$workdir/$name"
 
-  local out code=0
-  out="$PWD/ldaplens-reports-$(date +%Y%m%d-%H%M%S)"
-  # A later --output from the caller overrides this default.
-  "$workdir/$name" --output "$out" "$@" </dev/null || code=$?
+  local code=0
+  # Reports go to ./ldaplens-reports unless --output is given.
+  # Stdin carries this script, so ask for consent on the terminal.
+  local input=/dev/null
+  if { : </dev/tty; } 2>/dev/null; then input=/dev/tty; fi
+  "$workdir/$name" "$@" <"$input" || code=$?
   return "$code"
 }
 

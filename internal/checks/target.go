@@ -27,6 +27,8 @@ type Endpoint struct {
 	// Local marks an automatic probe of this host. The name clients use is
 	// then unknown, so name and reachability results are less certain.
 	Local bool
+	// Auto marks a standard port to discover before probing.
+	Auto bool
 }
 
 func (e Endpoint) Address() string { return net.JoinHostPort(e.Host, strconv.Itoa(e.Port)) }
@@ -75,10 +77,7 @@ func ParseTarget(s string) ([]Endpoint, error) {
 		case ModeLDAPS:
 			ep.Port = 636
 		default:
-			a, b := ep, ep
-			a.Port, a.Mode = 389, ModeLDAP
-			b.Port, b.Mode = 636, ModeLDAPS
-			return []Endpoint{a, b}, nil
+			return StandardEndpoints(host, host, false), nil
 		}
 		return []Endpoint{ep}, nil
 	}
@@ -94,4 +93,17 @@ func ParseTarget(s string) ([]Endpoint, error) {
 		ep.Mode = mode
 	}
 	return []Endpoint{ep}, nil
+}
+
+// StandardPorts are LDAP, LDAPS and the two Global Catalog ports.
+var StandardPorts = []int{389, 636, 3268, 3269}
+
+// StandardEndpoints returns every standard LDAP port of one host.
+func StandardEndpoints(host, serverName string, local bool) []Endpoint {
+	var out []Endpoint
+	for _, p := range StandardPorts {
+		out = append(out, Endpoint{Host: host, ServerName: serverName, Port: p,
+			Mode: wellKnown[p], Local: local, Auto: true})
+	}
+	return out
 }
