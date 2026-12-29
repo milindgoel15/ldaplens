@@ -6,20 +6,20 @@ Read-only diagnostic agent for Active Directory and OpenLDAP.
 
 ## Run on a server
 
-Replace `OWNER/REPO` with your public repository.
+Replace `milindgoel15/ldaplens` with your public repository.
 
 Linux:
 
 ```sh
-curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/run.sh | bash
-curl -fsSL https://github.com/OWNER/REPO/releases/latest/download/run.sh | bash -s -- --target dc01
+curl -fsSL https://github.com/milindgoel15/ldaplens/releases/latest/download/run.sh | bash
+curl -fsSL https://github.com/milindgoel15/ldaplens/releases/latest/download/run.sh | bash -s -- --target dc01
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://github.com/OWNER/REPO/releases/latest/download/run.ps1 | iex
-& ([scriptblock]::Create((irm https://github.com/OWNER/REPO/releases/latest/download/run.ps1))) --target dc01
+irm https://github.com/milindgoel15/ldaplens/releases/latest/download/run.ps1 | iex
+& ([scriptblock]::Create((irm https://github.com/milindgoel15/ldaplens/releases/latest/download/run.ps1))) --target dc01
 ```
 
 Reports stay in `ldaplens-reports-<time>`. Linux uses the current folder. Windows uses your home folder.
@@ -36,7 +36,7 @@ git push origin main v0.2.0
 - Each launcher pins one version and its hashes.
 - The hashes catch corrupt or swapped binaries.
 - They do not protect against a compromised repository.
-- Verify origin with `gh attestation verify FILE -R OWNER/REPO`.
+- Verify origin with `gh attestation verify FILE -R milindgoel15/REPO`.
 
 ## Build and test
 
