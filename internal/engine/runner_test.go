@@ -64,7 +64,7 @@ func TestEnvironmentChecks(t *testing.T) {
 	if last.Status != models.StatusWarning {
 		t.Errorf("stopped service: %+v", last)
 	}
-	for _, c := range append(got, PendingChecks()...) {
+	for _, c := range append(got, NotInspected("x")...) {
 		if !c.Status.Valid() {
 			t.Errorf("invalid status in %+v", c)
 		}

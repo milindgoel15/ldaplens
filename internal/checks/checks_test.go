@@ -287,10 +287,10 @@ func TestCertificateRoles(t *testing.T) {
 		}
 		pool := x509.NewCertPool()
 		pool.AddCert(root.cert)
-		r := &recorder{scope: "x"}
+		r := &Recorder{scope: "x"}
 		analyzeChain(r, Endpoint{ServerName: "dc.test"}, chain, Trust{Roots: pool}, time.Now())
 		var got []string
-		for _, info := range r.result.Certificates {
+		for _, info := range r.Result.Certificates {
 			mark := "-"
 			if info.Served {
 				mark = "+"
@@ -308,10 +308,10 @@ func TestExpiringIntermediate(t *testing.T) {
 	soon.NotBefore, soon.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(10*24*time.Hour)
 	root := issue(t, nil, authority("root"))
 	inter := issue(t, root, soon)
-	r := &recorder{scope: "x"}
+	r := &Recorder{scope: "x"}
 	checkIssuerValidity(r, []*x509.Certificate{inter.cert, root.cert}, time.Now())
-	if len(r.result.Findings) != 1 || r.result.Findings[0].Severity != models.SeverityWarning {
-		t.Fatalf("%+v", r.result.Findings)
+	if len(r.Result.Findings) != 1 || r.Result.Findings[0].Severity != models.SeverityWarning {
+		t.Fatalf("%+v", r.Result.Findings)
 	}
 }
 
@@ -334,9 +334,9 @@ func TestPrivateCAWithSystemTrust(t *testing.T) {
 		for _, x := range c.chain {
 			chain = append(chain, x.cert)
 		}
-		r := &recorder{scope: "x"}
+		r := &Recorder{scope: "x"}
 		checkTrust(r, chain, Trust{Source: "system"}, time.Now())
-		if got := r.result.Checks[0]; got.Status != c.want {
+		if got := r.Result.Checks[0]; got.Status != c.want {
 			t.Errorf("%s: %s %s, want %s", name, got.Status, got.Message, c.want)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"ldaplens-audit/internal/checks"
 	"ldaplens-audit/internal/models"
 	"ldaplens-audit/internal/platform"
+	"ldaplens-audit/internal/sysexec"
 )
 
 type notice struct {
@@ -21,6 +22,8 @@ type notice struct {
 	output  string
 	caFile  string
 	goos    string
+
+	inspect, noLogs, checkKey bool
 }
 
 // printNotice says what will happen before anything happens. Every line here
@@ -59,25 +62,70 @@ Planned operations:
 	if n.deep {
 		fmt.Fprintf(w, "  - Try %d TLS 1.2 ciphers, one connection each\n", len(checks.TLS12Suites()))
 	}
+	if n.inspect {
+		for _, line := range inspectionPlan(n) {
+			fmt.Fprintf(w, "  - %s\n", line)
+		}
+	}
 	if n.caFile != "" {
 		fmt.Fprintf(w, "  - Read CA file %s\n", platform.Clean(n.caFile))
 	}
-	fmt.Fprintf(w, "  - Write a timestamped JSON report in %s\n", platform.Clean(out))
+	fmt.Fprintf(w, "  - Write timestamped reports in %s\n", platform.Clean(out))
 	fmt.Fprint(w, `
 Not performed:
   - No configuration, registry, firewall or service changes
   - No LDAP bind, passwords or credentials
-  - No private keys opened
   - No report uploads or telemetry
   - No network range scanning
-  - Server configuration and logs are not read yet
 
-These probes may appear in server logs or alerts.
+  - No private key is stored or reported
 `)
+	if !n.checkKey {
+		fmt.Fprintln(w, "  - No private key is opened")
+	}
+	if !n.inspect {
+		fmt.Fprintln(w, "  - No local configuration or log reading")
+	}
+	fmt.Fprint(w, "\nThese probes may appear in server logs or alerts.\n")
 	if n.goos == "windows" && n.caFile == "" {
 		fmt.Fprintln(w, "Windows may fetch certificates online while checking trust.")
 	}
 	fmt.Fprintln(w)
+}
+
+// inspectionPlan lists local reads and every command that may run.
+func inspectionPlan(n notice) []string {
+	days := "24 hours"
+	if n.deep {
+		days = "7 days"
+	}
+	var out []string
+	if n.goos == "windows" {
+		out = append(out, "On a domain controller, run PowerShell read commands",
+			"Read NTDS, Schannel, certificate and firewall settings")
+		if !n.noLogs {
+			out = append(out, "Read Schannel and Directory Service events, "+days)
+		}
+		return out
+	}
+	out = append(out, "On an OpenLDAP server, read its configuration",
+		"Read certificate files, sockets and firewall files")
+	commands := []sysexec.Command{sysexec.SlapdVersion, sysexec.ServiceActive, sysexec.ServiceEnabled,
+		sysexec.FirewalldState, sysexec.FirewalldZone, sysexec.NftRuleset, sysexec.IptablesRules}
+	if !n.noLogs {
+		cmd := sysexec.Journal24h
+		if n.deep {
+			cmd = sysexec.Journal7d
+		}
+		commands = append(commands, cmd)
+	}
+	for _, c := range commands {
+		out = append(out, "Run: "+sysexec.Describe(c))
+	}
+	if n.checkKey {
+		out = append(out, "Read the private key in memory only")
+	}
+	return out
 }
 
 // confirm asks for consent. Anything but y or yes, including EOF, means no.

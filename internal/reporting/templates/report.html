@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>LDAPLens report {{.System.Hostname}}</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1b2430;--muted:#5d6878;--line:#dfe3e9;--crit:#8e1b1b;--high:#c2410c;--warn:#8a6100;--ok:#1c7a45;--info:#2b5fb0}
+:root[data-theme=dark]{--bg:#11151b;--card:#1a2029;--text:#e6eaf0;--muted:#9aa5b5;--line:#2c3440;--crit:#ff8a8a;--high:#ffa066;--warn:#e8bd4f;--ok:#62cf8f;--info:#82b0f5}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
+main,header{max-width:1100px;margin:auto;padding:16px}header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:24px;margin:0}h2{font-size:18px;margin:32px 0 10px}.muted{color:var(--muted)}
+nav{display:flex;flex-wrap:wrap;gap:4px 12px}nav a{color:var(--info)}
+.card,details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:6px 0}
+.tiles{display:flex;gap:10px;flex-wrap:wrap}.tile{flex:1;min-width:120px}.tile b{display:block;font-size:28px}
+.badge{display:inline-block;min-width:74px;font-size:12px;font-weight:700;border:1px solid currentColor;border-radius:4px;padding:0 6px;margin-right:8px;text-align:center}
+.critical{color:var(--crit)}.high,.fail,.error{color:var(--high)}.warning{color:var(--warn)}.pass{color:var(--ok)}.info,.skipped{color:var(--info)}
+summary{cursor:pointer;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}td,th{border-top:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{width:150px;color:var(--muted);font-weight:600}
+button,select{font:inherit;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 10px}
+@media print{button,select,nav{display:none}}
+</style>
+</head>
+<body>
+<header>
+<div><h1>LDAPLens audit report</h1><div class="muted">{{.System.Hostname}} · {{.Metadata.Timestamp.Format "2006-01-02 15:04 MST"}} · version {{.Metadata.Version}}</div></div>
+<div><button id="theme" type="button">Toggle theme</button></div>
+</header>
+<main>
+<nav><a href="#summary">Summary</a><a href="#system">System</a><a href="#rootcause">Root causes</a><a href="#findings">Findings</a>{{range .Sections}}<a href="#{{.ID}}">{{.Title}}</a>{{end}}<a href="#certificates">Certificates</a><a href="#remediation">Remediation</a><a href="#skipped">Limitations</a></nav>
+
+<h2 id="summary">Executive summary</h2>
+<div class="card"><b>{{.Verdict}}</b>{{if .Metadata.Interrupted}} · Audit was cancelled. Results are partial.{{end}}<div class="muted">Sensitive infrastructure data. Share with care.</div></div>
+<div class="tiles">
+<div class="card tile"><b class="pass">{{.Summary.Passed}}</b>Passed</div>
+<div class="card tile"><b class="fail">{{.Summary.Failed}}</b>Failed</div>
+<div class="card tile"><b class="warning">{{.Summary.Warnings}}</b>Warnings</div>
+<div class="card tile"><b class="skipped">{{.Summary.Skipped}}</b>Skipped</div>
+<div class="card tile"><b class="error">{{.Summary.Errors}}</b>Errors</div>
+</div>
+
+<h2 id="system">System information</h2>
+<div class="card"><table>
+<tr><th>Operating system</th><td>{{.System.OSName}} {{.System.OSVersion}}</td></tr>
+<tr><th>Architecture</th><td>{{.System.Architecture}}</td></tr>
+<tr><th>Environment</th><td>{{.System.Environment}}</td></tr>
+<tr><th>Directory service</th><td>{{.System.DirectoryService}}</td></tr>
+<tr><th>Elevated</th><td>{{with .System.Elevated}}{{if .}}yes{{else}}no{{end}}{{else}}unknown{{end}}</td></tr>
+</table></div>
+
+<h2 id="rootcause">Root cause analysis</h2>
+{{range .RootCauses}}<div class="card"><span class="badge {{lower .Severity}}">{{.Severity}}</span><b>{{.Title}}</b><div>{{.LikelyCause}} <span class="muted">Confidence: {{.Confidence}}</span></div></div>{{else}}<div class="card muted">No linked root cause was identified. Review individual findings.</div>{{end}}
+
+<h2 id="findings">Findings</h2>
+<div><label>Severity <select id="sev"><option value="">All</option><option>CRITICAL</option><option>HIGH</option><option>WARNING</option><option>INFO</option></select></label>
+<label>Category <select id="cat"><option value="">All</option>{{range .Categories}}<option>{{.}}</option>{{end}}</select></label></div>
+{{range .Findings}}<details class="finding" data-sev="{{.Severity}}" data-cat="{{.Category}}">
+<summary><span class="badge {{lower .Severity}}">{{.Severity}}</span>{{.Title}}</summary>
+<table>
+<tr><th>Explanation</th><td>{{.Explanation}}</td></tr>
+<tr><th>Likely cause</th><td>{{.LikelyCause}}</td></tr>
+<tr><th>Remediation</th><td>{{.Remediation}}</td></tr>
+<tr><th>Confidence</th><td>{{.Confidence}}</td></tr>
+<tr><th>Related checks</th><td>{{join .RelatedChecks}}</td></tr>
+{{range .Evidence}}<tr><th>{{.Source}}</th><td>{{.Detail}}</td></tr>{{end}}
+</table></details>{{else}}<div class="card muted">No findings.</div>{{end}}
+
+{{range .Sections}}<h2 id="{{.ID}}">{{.Title}}</h2>
+{{$empty := .Empty}}{{range .Checks}}<details>
+<summary><span class="badge {{lower .Status}}">{{.Status}}</span>{{.Title}}: {{.Message}}</summary>
+<table>{{range .Evidence}}<tr><th>{{.Source}}</th><td>{{.Detail}}</td></tr>{{else}}<tr><td class="muted">No further evidence.</td></tr>{{end}}</table>
+</details>{{else}}<div class="card muted">{{$empty}}</div>{{end}}
+{{end}}
+
+<h2 id="certificates">Certificate inventory</h2>
+{{range .Certificates}}<details>
+<summary><span class="badge info">{{.Role}}</span>{{.Subject}} · {{.Endpoint}} · {{.DaysLeft}} days left</summary>
+<table>
+<tr><th>Source</th><td>{{if .Served}}served by the server{{else}}read locally, not from the connection{{end}}</td></tr>
+<tr><th>Issuer</th><td>{{.Issuer}}</td></tr>
+<tr><th>Valid</th><td>{{.NotBefore.Format "2006-01-02"}} to {{.NotAfter.Format "2006-01-02"}}</td></tr>
+<tr><th>SAN</th><td>{{join .SANs}}</td></tr>
+<tr><th>EKU</th><td>{{join .Usages}}</td></tr>
+<tr><th>Key</th><td>{{.Key}}, {{.Signature}}</td></tr>
+<tr><th>Serial</th><td>{{.Serial}}</td></tr>
+<tr><th>SHA-256</th><td>{{.SHA256}}</td></tr>
+</table></details>{{else}}<div class="card muted">No certificates were collected.</div>{{end}}
+
+<h2 id="remediation">Remediation recommendations</h2>
+{{range .Recommendations}}<div class="card">{{.Text}}<div class="muted">{{join .FindingIDs}}</div></div>{{else}}<div class="card muted">Nothing to remediate.</div>{{end}}
+
+<h2 id="skipped">Skipped checks and limitations</h2>
+<div class="card"><table>
+{{range .Skipped}}<tr><th><span class="{{lower .Status}}">{{.Status}}</span></th><td>{{.Title}}: {{.Message}}</td></tr>{{end}}
+{{range .CollectionErrors}}<tr><th>{{.Collector}}</th><td>{{.Message}}</td></tr>{{end}}
+<tr><th>Always</th><td>Revocation, AD binds and network firewalls are not tested.</td></tr>
+<tr><th>Viewpoint</th><td>Results reflect this host. Remote clients may differ.</td></tr>
+</table></div>
+</main>
+<script>
+(function(){
+var root=document.documentElement;
+if(window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches)root.dataset.theme="dark";
+document.getElementById("theme").onclick=function(){root.dataset.theme=root.dataset.theme==="dark"?"":"dark"};
+var sev=document.getElementById("sev"),cat=document.getElementById("cat");
+function apply(){document.querySelectorAll(".finding").forEach(function(f){
+f.hidden=(sev.value&&f.dataset.sev!==sev.value)||(cat.value&&f.dataset.cat!==cat.value)})}
+sev.onchange=cat.onchange=apply;
+})();
+</script>
+</body>
+</html>

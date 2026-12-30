@@ -86,7 +86,7 @@ func probe(ctx context.Context, ep Endpoint, timeout time.Duration, cfg *tls.Con
 	return inconclusive, err.Error()
 }
 
-func checkProtocols(ctx context.Context, r *recorder, ep Endpoint, timeout time.Duration) {
+func checkProtocols(ctx context.Context, r *Recorder, ep Endpoint, timeout time.Duration) {
 	for _, v := range []struct {
 		id, name string
 		version  uint16
@@ -102,8 +102,8 @@ func checkProtocols(ctx context.Context, r *recorder, ep Endpoint, timeout time.
 		}
 		outcome, detail := probe(ctx, ep, timeout, cfg)
 		e := ev("tls probe", "%s %s: %s", v.name, outcome, detail)
-		add := func(st models.Status, msg string, p *problem) {
-			r.add(v.id, "tls", v.name, st, msg, p, e)
+		add := func(st models.Status, msg string, p *Problem) {
+			r.Add(v.id, "tls", v.name, st, msg, p, e)
 		}
 		legacy := v.version < tls.VersionTLS12
 		switch {
@@ -112,11 +112,11 @@ func checkProtocols(ctx context.Context, r *recorder, ep Endpoint, timeout time.
 		case outcome == inconclusive:
 			add(models.StatusInfo, "could not be determined", nil)
 		case legacy && outcome == accepted:
-			add("", "legacy protocol accepted", &problem{
-				severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
-				explanation: v.name + " is deprecated by RFC 8996.",
-				cause:       "The server still enables legacy protocols.",
-				remediation: "Disable " + v.name + " after confirming no client needs it.",
+			add("", "legacy protocol accepted", &Problem{
+				Severity: models.SeverityWarning, Confidence: models.ConfidenceConfirmed,
+				Explanation: v.name + " is deprecated by RFC 8996.",
+				Cause:       "The server still enables legacy protocols.",
+				Remediation: "Disable " + v.name + " after confirming no client needs it.",
 			})
 		case legacy:
 			add(models.StatusPass, "not negotiated", nil)
@@ -125,11 +125,11 @@ func checkProtocols(ctx context.Context, r *recorder, ep Endpoint, timeout time.
 		case v.version == tls.VersionTLS13:
 			add(models.StatusInfo, "not offered by server", nil)
 		default:
-			add("", "not offered by server", &problem{
-				severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
-				explanation: "Many current clients require TLS 1.2 or later.",
-				cause:       "TLS 1.2 is disabled, unsupported, or has no usable cipher.",
-				remediation: "Enable TLS 1.2 in the server's TLS configuration.",
+			add("", "not offered by server", &Problem{
+				Severity: models.SeverityWarning, Confidence: models.ConfidenceConfirmed,
+				Explanation: "Many current clients require TLS 1.2 or later.",
+				Cause:       "TLS 1.2 is disabled, unsupported, or has no usable cipher.",
+				Remediation: "Enable TLS 1.2 in the server's TLS configuration.",
 			})
 		}
 	}
@@ -137,7 +137,7 @@ func checkProtocols(ctx context.Context, r *recorder, ep Endpoint, timeout time.
 
 // checkWeakCiphers offers only the weak suites Go implements. A refusal says
 // nothing about weak suites Go cannot offer.
-func checkWeakCiphers(ctx context.Context, r *recorder, ep Endpoint, timeout time.Duration) {
+func checkWeakCiphers(ctx context.Context, r *Recorder, ep Endpoint, timeout time.Duration) {
 	var ids []uint16
 	for _, s := range tls.InsecureCipherSuites() {
 		ids = append(ids, s.ID)
@@ -148,17 +148,17 @@ func checkWeakCiphers(ctx context.Context, r *recorder, ep Endpoint, timeout tim
 	e := ev("tls probe", "%d weak suites offered; %s: %s", len(ids), outcome, detail)
 	switch outcome {
 	case accepted:
-		r.add("tls.weak_ciphers", "tls", "Weak ciphers", "", "weak suite accepted: "+detail, &problem{
-			severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
-			explanation: "The server negotiated a weak suite. It may lack forward secrecy.",
-			cause:       "The configured cipher list is too permissive.",
-			remediation: "Restrict the server to AEAD suites with forward secrecy.",
+		r.Add("tls.weak_ciphers", "tls", "Weak ciphers", "", "weak suite accepted: "+detail, &Problem{
+			Severity: models.SeverityWarning, Confidence: models.ConfidenceConfirmed,
+			Explanation: "The server negotiated a weak suite. It may lack forward secrecy.",
+			Cause:       "The configured cipher list is too permissive.",
+			Remediation: "Restrict the server to AEAD suites with forward secrecy.",
 		}, e)
 	case refused:
-		r.add("tls.weak_ciphers", "tls", "Weak ciphers", models.StatusPass,
+		r.Add("tls.weak_ciphers", "tls", "Weak ciphers", models.StatusPass,
 			"none of the tested weak suites accepted (partial coverage)", nil, e)
 	default:
-		r.add("tls.weak_ciphers", "tls", "Weak ciphers", models.StatusInfo, "could not be determined", nil, e)
+		r.Add("tls.weak_ciphers", "tls", "Weak ciphers", models.StatusInfo, "could not be determined", nil, e)
 	}
 }
 
@@ -175,7 +175,7 @@ func TLS12Suites() []uint16 {
 
 // checkCipherSupport offers each TLS 1.2 suite alone. Go cannot choose TLS 1.3
 // suites, and cannot offer suites it does not implement.
-func checkCipherSupport(ctx context.Context, r *recorder, ep Endpoint, timeout time.Duration) {
+func checkCipherSupport(ctx context.Context, r *Recorder, ep Endpoint, timeout time.Duration) {
 	ids := TLS12Suites()
 	var ok, unknown []string
 	for _, id := range ids {
@@ -192,7 +192,7 @@ func checkCipherSupport(ctx context.Context, r *recorder, ep Endpoint, timeout t
 			unknown = append(unknown, tls.CipherSuiteName(id))
 		}
 	}
-	r.add("tls.ciphers", "tls", "Cipher compatibility", models.StatusInfo,
+	r.Add("tls.ciphers", "tls", "Cipher compatibility", models.StatusInfo,
 		fmt.Sprintf("%d of %d TLS 1.2 suites accepted, %d undetermined", len(ok), len(ids), len(unknown)), nil,
 		ev("accepted", "%s", strings.Join(ok, " ")), ev("undetermined", "%s", strings.Join(unknown, " ")))
 }

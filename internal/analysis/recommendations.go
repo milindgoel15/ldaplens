@@ -15,6 +15,7 @@ var rank = map[models.Severity]int{
 
 // Apply sorts findings by severity and merges identical remediations.
 func Apply(rep *models.Report) {
+	Correlate(rep)
 	slices.SortStableFunc(rep.Findings, func(a, b models.Finding) int {
 		return cmp.Compare(rank[a.Severity], rank[b.Severity])
 	})

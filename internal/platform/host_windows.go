@@ -22,6 +22,7 @@ func detectHost(r *Result) {
 		return s
 	}
 	const current = `SOFTWARE\Microsoft\Windows NT\CurrentVersion`
+	r.System.SystemRoot = read(current, "SystemRoot")
 	classifyWindows(windowsFacts{
 		ProductName:  read(current, "ProductName"),
 		Build:        read(current, "CurrentBuildNumber"),

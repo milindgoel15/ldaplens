@@ -57,21 +57,11 @@ func EnvironmentChecks(s models.System) []models.Check {
 	return out
 }
 
-// PendingChecks records diagnostics this build does not perform, so a report
-// can never be read as a clean bill of health.
-func PendingChecks() []models.Check {
-	var out []models.Check
-	for _, p := range [][2]string{
-		{"config", "Directory configuration"},
-		{"tls-config", "Server TLS and cipher configuration"},
-		{"certificate-store", "Local certificate and key inspection"},
-		{"firewall", "Firewall inspection"},
-		{"logs", "Event and service logs"},
-	} {
-		out = append(out, models.Check{
-			ID: "pending." + p[0], Title: p[1], Category: p[0],
-			Status: models.StatusSkipped, Message: "not implemented in this version",
-		})
-	}
-	return out
+// NotInspected records that local inspection did not run, so a report can
+// never be read as a clean bill of health.
+func NotInspected(reason string) []models.Check {
+	return []models.Check{{
+		ID: "local.inspection", Title: "Server configuration, certificates, firewall and logs",
+		Category: "config", Status: models.StatusSkipped, Message: reason,
+	}}
 }

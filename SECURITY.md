@@ -9,36 +9,62 @@ They can trigger security alerts. Reports expose infrastructure details.
 
 | Guarantee | Enforced by |
 |---|---|
-| No process execution | `internal/policy` test |
-| Only the report writer touches disk | `internal/policy` test |
-| No registry writes | `internal/policy` test |
-| No HTTP, mail or listening sockets | `internal/policy` test |
+| Processes start only from `internal/sysexec` | `internal/policy` test |
+| Commands and arguments are constants | `internal/sysexec` design |
+| PowerShell script uses read verbs only | `internal/policy` test |
+| Only the report writer creates files | `internal/policy` test |
+| No registry writes from Go | `internal/policy` test |
+| No HTTP, mail or listening sockets in Go | `internal/policy` test |
 | LDAPLens code reads no environment variables | `internal/policy` test |
 | No third party Go modules | `internal/policy` test |
 | Only LDAP search and StartTLS sent | `internal/ldapwire` test |
 | Nothing is tested without consent | `cmd/ldaplens` test |
 
 These tests guard against mistakes. They cannot stop a malicious maintainer.
+The PowerShell test is a text check, not a sandbox.
 The LDAP client has no bind, add, modify or delete code.
-The program starts no services, tasks or updates.
 `--yes` skips the consent prompt.
+
+**Changed in 0.4.0:** earlier versions ran no other programs.
+Local inspection now runs the commands below.
+Those programs may write their own logs or load kernel modules.
+PowerShell activity may be logged and flagged by EDR tools.
+
+## When local inspection runs
+
+Only without `--target`, or with `--local`.
+Only on an OpenLDAP server or a domain controller.
+
+## Commands run
+
+Linux, from fixed paths:
+
+- `slapd -VV`
+- `systemctl is-active slapd.service`
+- `systemctl is-enabled slapd.service`
+- `journalctl -u slapd.service`, 24 hours, or 7 days with `--deep`
+- `firewall-cmd --state` and `--list-all`
+- `nft list ruleset`
+- `iptables -S`
+
+Windows: one `powershell.exe` run, script on stdin.
+Read [inspect.ps1](internal/collectors/windows/inspect.ps1) first.
 
 ## Files and resources read
 
 | Platform | Read |
 |---|---|
-| Linux | `/etc/os-release` or `/usr/lib/os-release` |
-| Linux | `/proc/sys/kernel/osrelease`, `/proc/PID/comm` |
-| Linux | Existence only of `slapd`, `ns-slapd` and config paths |
-| Windows | `CurrentVersion`: ProductName, CurrentBuildNumber |
-| Windows | `ProductOptions`: ProductType |
-| Windows | `Session Manager\Environment`: PROCESSOR_ARCHITECTURE |
-| Windows | Own process token, for elevation |
+| Linux | OS release, kernel version, `/proc` process and socket data |
+| Linux | `cn=config.ldif` or `slapd.conf`. Only TLS settings are kept |
+| Linux | Configured certificate and CA files |
+| Linux | Private key: status only. Content only with `--check-key` |
+| Linux | `/etc/ufw/ufw.conf`, `user.rules`, `/etc/default/ufw` |
+| Windows | OS, domain and NTDS service details |
+| Windows | NTDS LDAP policy and Schannel registry values |
+| Windows | LocalMachine and NTDS certificate stores, public data |
+| Windows | Listeners, firewall profiles and LDAP port rules |
+| Windows | Schannel and Directory Service events |
 | Both | Hostname, system trust store, `--ca-file` if given |
-
-The Go runtime also reads system files, such as resolver settings.
-LDAPLens never opens private key files on its own.
-A `--ca-file` is parsed for certificates only.
 
 ## Network operations
 
@@ -58,21 +84,20 @@ Use `--ca-file` to avoid the Windows verifier.
 
 ## Permissions
 
-No elevation is needed today.
-
-## Certificate trust
-
-Without `--ca-file`, a valid private CA chain is `INFO`.
-An unverifiable chain is a warning. Clients may still reject it.
+Network checks need no elevation.
+Local inspection usually needs root or Administrator.
+Without it, unreadable items are skipped or reported.
 
 ## Data in reports
 
 Included: hostname, OS, IP addresses, DNS names, RootDSE values,
-certificate details, error text.
+certificates, TLS settings, file paths, firewall rules, log lines.
 
-Excluded: passwords, private keys, configuration files, logs.
+Excluded: passwords, private keys, other configuration values.
 
-There is no redaction yet. Treat reports as confidential.
+Account names in log lines are masked. Masking is best effort.
+IP addresses are not masked. Treat reports as confidential.
+Use `--no-logs` to leave logs out.
 Unix reports are owner only. Windows reports inherit folder permissions.
 Nothing is uploaded.
 
@@ -81,7 +106,7 @@ Nothing is uploaded.
 Download first. Verify. Then run. Set your repository and version:
 
 ```sh
-REPO=OWNER/REPO V=v0.3.1
+REPO=OWNER/REPO V=v0.4.0
 base=https://github.com/$REPO/releases/download/$V
 curl -fsSLO $base/ldaplens-linux-amd64
 curl -fsSLO $base/SHA256SUMS
@@ -97,7 +122,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 Provenance: `gh attestation verify ldaplens-linux-amd64 -R OWNER/REPO`.
 
 Rebuild from the same tag with Go 1.27.5. Hashes should match:
-`bash scripts/release.sh v0.3.1 OWNER/REPO`.
+`bash scripts/release.sh v0.4.0 OWNER/REPO`.
 
 The `curl | bash` shortcut checks hashes, not signatures.
 Do not use it where you need proof first.
@@ -113,7 +138,7 @@ Windows binaries are not Authenticode signed. SmartScreen may warn.
 | Hostile LDAP server | Size limits, timeouts, fuzzing | No sandbox |
 | Terminal escape injection | Control characters stripped | None known |
 | Report leakage | Owner only files | No redaction |
-| Root execution | Read-only code paths | Elevation is unnecessary, avoid it |
+| Root execution | Fixed commands, read-only paths | Trusts system binaries |
 | Symlink on report path | Temp file then rename | Choose a trusted folder |
 
 No independent security review has happened.
@@ -125,7 +150,9 @@ Linux arm64 and Windows compile but are untested.
 
 ## Known limitations
 
-- Server configuration, firewall and logs are not inspected.
+- Windows inspection has never run on real Windows.
+- Firewall rule order is not evaluated.
+- Included `slapd.conf` files are not followed.
 - Revocation is not checked.
 - Cipher coverage is limited to Go's suites.
 - LDAP signing and channel binding are not tested.

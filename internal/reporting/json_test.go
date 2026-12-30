@@ -18,7 +18,7 @@ func TestWriteJSON(t *testing.T) {
 	var path string
 	var err error
 	for range 2 { // the second write must not replace the first
-		if path, err = WriteJSON(dir, rep); err != nil {
+		if path, err = one(dir, rep); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,7 +52,42 @@ func TestWriteJSONUnwritable(t *testing.T) {
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := WriteJSON(blocker, models.NewReport("t", time.Now())); err == nil {
+	if _, err := one(blocker, models.NewReport("t", time.Now())); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func one(dir string, rep *models.Report) (string, error) {
+	paths, err := Write(dir, rep, "json")
+	if err != nil {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+func TestHTMLIsOfflineAndEscaped(t *testing.T) {
+	rep := models.NewReport("t", time.Now())
+	evil := `<script>alert(1)</script><img src=http://evil.test/x>`
+	rep.System.Hostname = evil
+	rep.Checks = []models.Check{{ID: "tcp.connect@x", Title: evil, Category: "tcp", Status: models.StatusFail,
+		Message: evil, Evidence: []models.Evidence{{Source: evil, Detail: evil}}}}
+	rep.Findings = []models.Finding{{ID: "x", Title: evil, Category: "tcp", Severity: models.SeverityHigh,
+		Explanation: evil, Evidence: rep.Checks[0].Evidence}}
+	rep.Certificates = []models.Certificate{{Subject: evil, SANs: []string{evil}, Endpoint: evil}}
+	var b strings.Builder
+	if err := EncodeHTML(&b, rep); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, bad := range []string{"<script>alert", "<img", `src="http`, `href="http`, "@import", "url(http"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("report contains %q", bad)
+		}
+	}
+	for _, want := range []string{"Executive summary", "Listeners and ports", "Certificate inventory",
+		"Skipped checks and limitations", "Content-Security-Policy"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
 	}
 }

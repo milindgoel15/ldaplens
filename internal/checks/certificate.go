@@ -69,19 +69,19 @@ func certificateInfo(endpoint string, position int, role string, served bool, c 
 }
 
 // analyzeChain evaluates the certificates exactly as the server sent them.
-func analyzeChain(r *recorder, ep Endpoint, chain []*x509.Certificate, trust Trust, now time.Time) {
+func analyzeChain(r *Recorder, ep Endpoint, chain []*x509.Certificate, trust Trust, now time.Time) {
 	if len(chain) == 0 {
-		r.add("cert.presented", "certificate", "Certificate", models.StatusError, "no certificate received", nil)
+		r.Add("cert.presented", "certificate", "Certificate", models.StatusError, "no certificate received", nil)
 		return
 	}
 	leaf := chain[0]
 	var roles []string
 	for i, c := range chain {
 		info := certificateInfo(ep.String(), i, roleOf(i, c), true, c, now)
-		r.result.Certificates = append(r.result.Certificates, info)
+		r.Result.Certificates = append(r.Result.Certificates, info)
 		roles = append(roles, info.Role)
 	}
-	r.add("cert.presented", "certificate", "Certificate inventory", models.StatusInfo,
+	r.Add("cert.presented", "certificate", "Certificate inventory", models.StatusInfo,
 		"served: "+strings.Join(roles, ", "), nil)
 
 	checkValidity(r, leaf, now)
@@ -92,97 +92,97 @@ func analyzeChain(r *recorder, ep Endpoint, chain []*x509.Certificate, trust Tru
 	checkTrust(r, chain, trust, now)
 }
 
-func checkValidity(r *recorder, leaf *x509.Certificate, now time.Time) {
+func checkValidity(r *Recorder, leaf *x509.Certificate, now time.Time) {
 	e := ev("served certificate 0", "valid %s to %s", leaf.NotBefore.UTC().Format(time.RFC3339), leaf.NotAfter.UTC().Format(time.RFC3339))
 	const id, title = "cert.validity", "Certificate validity"
 	renew := "Issue a new certificate and reload it in the directory service."
 	switch {
 	case now.After(leaf.NotAfter):
-		r.add(id, "certificate", title, "", "certificate has expired", &problem{
-			severity: models.SeverityCritical, confidence: models.ConfidenceConfirmed,
-			explanation: "Validating clients will reject the connection.",
-			cause:       "The certificate was not renewed, or the old one is still loaded.",
-			remediation: renew,
+		r.Add(id, "certificate", title, "", "certificate has expired", &Problem{
+			Severity: models.SeverityCritical, Confidence: models.ConfidenceConfirmed,
+			Explanation: "Validating clients will reject the connection.",
+			Cause:       "The certificate was not renewed, or the old one is still loaded.",
+			Remediation: renew,
 		}, e)
 	case now.Before(leaf.NotBefore):
-		r.add(id, "certificate", title, "", "certificate is not yet valid", &problem{
-			severity: models.SeverityHigh, confidence: models.ConfidenceConfirmed,
-			explanation: "Clients will reject the connection until the start date.",
-			cause:       "Wrong clock on this host or the issuing CA.",
-			remediation: "Check time synchronization, then reissue if needed.",
+		r.Add(id, "certificate", title, "", "certificate is not yet valid", &Problem{
+			Severity: models.SeverityHigh, Confidence: models.ConfidenceConfirmed,
+			Explanation: "Clients will reject the connection until the start date.",
+			Cause:       "Wrong clock on this host or the issuing CA.",
+			Remediation: "Check time synchronization, then reissue if needed.",
 		}, e)
 	case leaf.NotAfter.Sub(now) < expiryWarning:
-		r.add(id, "certificate", title, "", "certificate expires within 30 days", &problem{
-			severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
-			explanation: "An outage will follow if it is not replaced.",
-			cause:       "Renewal is due.",
-			remediation: renew,
+		r.Add(id, "certificate", title, "", "certificate expires within 30 days", &Problem{
+			Severity: models.SeverityWarning, Confidence: models.ConfidenceConfirmed,
+			Explanation: "An outage will follow if it is not replaced.",
+			Cause:       "Renewal is due.",
+			Remediation: renew,
 		}, e)
 	default:
-		r.add(id, "certificate", title, models.StatusPass, "within validity period", nil, e)
+		r.Add(id, "certificate", title, models.StatusPass, "within validity period", nil, e)
 	}
 }
 
 // checkIssuerValidity covers the served CA certificates, not only the leaf.
-func checkIssuerValidity(r *recorder, issuers []*x509.Certificate, now time.Time) {
+func checkIssuerValidity(r *Recorder, issuers []*x509.Certificate, now time.Time) {
 	for i, c := range issuers {
 		left := c.NotAfter.Sub(now)
 		if left >= expiryWarning {
 			continue
 		}
-		p := &problem{
-			severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
-			explanation: "Clients may reject chains through an expired CA certificate.",
-			cause:       "The served CA certificate is due for renewal.",
-			remediation: "Renew the CA certificate and serve the new chain.",
+		p := &Problem{
+			Severity: models.SeverityWarning, Confidence: models.ConfidenceConfirmed,
+			Explanation: "Clients may reject chains through an expired CA certificate.",
+			Cause:       "The served CA certificate is due for renewal.",
+			Remediation: "Renew the CA certificate and serve the new chain.",
 		}
 		msg := "served CA certificate expires within 30 days"
 		if left < 0 {
-			p.severity, msg = models.SeverityHigh, "served CA certificate has expired"
+			p.Severity, msg = models.SeverityHigh, "served CA certificate has expired"
 		}
-		r.add(fmt.Sprintf("cert.issuer_validity.%d", i+1), "certificate", "CA certificate validity", "", msg, p,
+		r.Add(fmt.Sprintf("cert.issuer_validity.%d", i+1), "certificate", "CA certificate validity", "", msg, p,
 			ev("served chain", "%s expires %s", c.Subject, c.NotAfter.UTC().Format(time.RFC3339)))
 	}
 }
 
-func checkName(r *recorder, ep Endpoint, leaf *x509.Certificate) {
+func checkName(r *Recorder, ep Endpoint, leaf *x509.Certificate) {
 	const id, title = "cert.name", "Certificate name match"
 	e := ev("served certificate 0", "checked %q against SAN %s", ep.ServerName, strings.Join(leaf.DNSNames, ", "))
 	if err := leaf.VerifyHostname(ep.ServerName); err == nil {
-		r.add(id, "certificate", title, models.StatusPass, "SAN covers "+ep.ServerName, nil, e)
+		r.Add(id, "certificate", title, models.StatusPass, "SAN covers "+ep.ServerName, nil, e)
 		return
 	}
-	p := &problem{
-		severity: models.SeverityHigh, confidence: models.ConfidenceConfirmed,
-		explanation: "Clients using this name will reject the certificate.",
-		cause:       "The SAN list omits the name clients connect with.",
-		remediation: "Reissue the certificate with every client facing name in SAN.",
+	p := &Problem{
+		Severity: models.SeverityHigh, Confidence: models.ConfidenceConfirmed,
+		Explanation: "Clients using this name will reject the certificate.",
+		Cause:       "The SAN list omits the name clients connect with.",
+		Remediation: "Reissue the certificate with every client facing name in SAN.",
 	}
 	if ep.Local {
-		p.severity, p.confidence = models.SeverityWarning, models.ConfidencePossible
-		p.explanation = "The local hostname is not in SAN. Clients may use another name."
-		p.remediation = "Rerun with --target using the name clients use."
+		p.Severity, p.Confidence = models.SeverityWarning, models.ConfidencePossible
+		p.Explanation = "The local hostname is not in SAN. Clients may use another name."
+		p.Remediation = "Rerun with --target using the name clients use."
 	}
-	r.add(id, "certificate", title, "", "SAN does not cover "+ep.ServerName, p, e)
+	r.Add(id, "certificate", title, "", "SAN does not cover "+ep.ServerName, p, e)
 }
 
-func checkUsage(r *recorder, leaf *x509.Certificate) {
+func checkUsage(r *Recorder, leaf *x509.Certificate) {
 	const id, title = "cert.eku", "Certificate usage"
 	unrestricted := len(leaf.ExtKeyUsage) == 0 && len(leaf.UnknownExtKeyUsage) == 0
 	if unrestricted || slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) ||
 		slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
-		r.add(id, "certificate", title, models.StatusPass, "usable for server authentication", nil)
+		r.Add(id, "certificate", title, models.StatusPass, "usable for server authentication", nil)
 		return
 	}
-	r.add(id, "certificate", title, "", "EKU lacks Server Authentication", &problem{
-		severity: models.SeverityHigh, confidence: models.ConfidenceConfirmed,
-		explanation: "This certificate is not permitted to identify a server.",
-		cause:       "It was issued from the wrong template.",
-		remediation: "Reissue with the Server Authentication EKU.",
+	r.Add(id, "certificate", title, "", "EKU lacks Server Authentication", &Problem{
+		Severity: models.SeverityHigh, Confidence: models.ConfidenceConfirmed,
+		Explanation: "This certificate is not permitted to identify a server.",
+		Cause:       "It was issued from the wrong template.",
+		Remediation: "Reissue with the Server Authentication EKU.",
 	})
 }
 
-func checkStrength(r *recorder, chain []*x509.Certificate) {
+func checkStrength(r *Recorder, chain []*x509.Certificate) {
 	var weak []string
 	for i, c := range chain {
 		if k, ok := c.PublicKey.(*rsa.PublicKey); ok && k.N.BitLen() < 2048 {
@@ -198,18 +198,18 @@ func checkStrength(r *recorder, chain []*x509.Certificate) {
 		}
 	}
 	if len(weak) == 0 {
-		r.add("cert.strength", "certificate", "Certificate strength", models.StatusPass, "key and signature sizes acceptable", nil)
+		r.Add("cert.strength", "certificate", "Certificate strength", models.StatusPass, "key and signature sizes acceptable", nil)
 		return
 	}
-	r.add("cert.strength", "certificate", "Certificate strength", "", strings.Join(weak, "; "), &problem{
-		severity: models.SeverityWarning, confidence: models.ConfidenceConfirmed,
-		explanation: "Weak keys or signatures are rejected by many clients.",
-		cause:       "Old issuance settings.",
-		remediation: "Reissue with RSA 2048 or better and SHA-256.",
+	r.Add("cert.strength", "certificate", "Certificate strength", "", strings.Join(weak, "; "), &Problem{
+		Severity: models.SeverityWarning, Confidence: models.ConfidenceConfirmed,
+		Explanation: "Weak keys or signatures are rejected by many clients.",
+		Cause:       "Old issuance settings.",
+		Remediation: "Reissue with RSA 2048 or better and SHA-256.",
 	})
 }
 
-func checkTrust(r *recorder, chain []*x509.Certificate, trust Trust, now time.Time) {
+func checkTrust(r *Recorder, chain []*x509.Certificate, trust Trust, now time.Time) {
 	const id, title = "cert.chain", "Certificate chain"
 	leaf := chain[0]
 	served := x509.NewCertPool()
@@ -232,30 +232,30 @@ func checkTrust(r *recorder, chain []*x509.Certificate, trust Trust, now time.Ti
 	if err == nil {
 		// Show the trust anchor even when the server did not send it.
 		if root := chains[0][len(chains[0])-1]; !slices.ContainsFunc(chain, root.Equal) {
-			r.result.Certificates = append(r.result.Certificates,
+			r.Result.Certificates = append(r.Result.Certificates,
 				certificateInfo(r.scope, len(chain), models.RoleRoot, false, root, now))
 		}
 		// Windows can fetch or cache intermediates the server never sent.
 		if missing := unserved(chains, chain); missing != "" {
-			r.add(id, "certificate", title, "", "server does not send an intermediate", &problem{
-				severity: models.SeverityHigh, confidence: models.ConfidenceConfirmed,
-				explanation: "This host completed the chain itself. Other clients may fail.",
-				cause:       "The intermediate is not configured on the server.",
-				remediation: "Configure the server to send the full chain.",
+			r.Add(id, "certificate", title, "", "server does not send an intermediate", &Problem{
+				Severity: models.SeverityHigh, Confidence: models.ConfidenceConfirmed,
+				Explanation: "This host completed the chain itself. Other clients may fail.",
+				Cause:       "The intermediate is not configured on the server.",
+				Remediation: "Configure the server to send the full chain.",
 			}, view, ev("chain", "supplied locally: %s", missing))
 			return
 		}
-		r.add(id, "certificate", title, models.StatusPass, "trusted from this host's viewpoint", nil, view)
+		r.Add(id, "certificate", title, models.StatusPass, "trusted from this host's viewpoint", nil, view)
 		return
 	}
 
 	var unknown x509.UnknownAuthorityError
 	if !errors.As(err, &unknown) {
-		r.add(id, "certificate", title, "", "chain validation failed", &problem{
-			severity: models.SeverityHigh, confidence: models.ConfidenceConfirmed,
-			explanation: "The served chain did not validate.",
-			cause:       "See the validation error.",
-			remediation: "Correct the certificate or its issuing chain.",
+		r.Add(id, "certificate", title, "", "chain validation failed", &Problem{
+			Severity: models.SeverityHigh, Confidence: models.ConfidenceConfirmed,
+			Explanation: "The served chain did not validate.",
+			Cause:       "See the validation error.",
+			Remediation: "Correct the certificate or its issuing chain.",
 		}, view, ev("x509", "%v", err))
 		return
 	}
@@ -266,46 +266,46 @@ func checkTrust(r *recorder, chain []*x509.Certificate, trust Trust, now time.Ti
 		privateCA(r, chain, at, view)
 		return
 	}
-	p := &problem{
-		severity: models.SeverityHigh, confidence: models.ConfidenceProbable,
-		explanation: "No path leads from the served certificate to a trusted root.",
+	p := &Problem{
+		Severity: models.SeverityHigh, Confidence: models.ConfidenceProbable,
+		Explanation: "No path leads from the served certificate to a trusted root.",
 	}
 	var msg string
 	switch {
 	case bytes.Equal(top.RawSubject, top.RawIssuer):
 		msg = "issuing CA is not trusted"
-		p.confidence = models.ConfidenceConfirmed
-		p.cause = "The root or self-signed certificate is absent from the trust store."
-		p.remediation = "Install the CA on clients, or use a trusted CA. Verify with --ca-file."
+		p.Confidence = models.ConfidenceConfirmed
+		p.Cause = "The root or self-signed certificate is absent from the trust store."
+		p.Remediation = "Install the CA on clients, or use a trusted CA. Verify with --ca-file."
 	default:
 		msg = "chain incomplete or issuer untrusted"
-		p.cause = "Either an intermediate is not served, or the root is untrusted."
-		p.remediation = "Serve the full chain and confirm clients trust its root."
+		p.Cause = "Either an intermediate is not served, or the root is untrusted."
+		p.Remediation = "Serve the full chain and confirm clients trust its root."
 	}
-	r.add(id, "certificate", title, "", msg, p, view,
+	r.Add(id, "certificate", title, "", msg, p, view,
 		ev("chain", "last served issuer: %s", top.Issuer), ev("x509", "%v", err))
 }
 
 // privateCA judges a chain the system store does not know. It fails only a
 // chain that is provably broken, never merely a private one.
-func privateCA(r *recorder, chain []*x509.Certificate, at time.Time, view models.Evidence) {
+func privateCA(r *Recorder, chain []*x509.Certificate, at time.Time, view models.Evidence) {
 	const id, title = "cert.chain", "Certificate chain"
 	leaf, top := chain[0], chain[len(chain)-1]
 	selfSigned := bytes.Equal(top.RawSubject, top.RawIssuer)
 	issuer := ev("chain", "last served issuer: %s", top.Issuer)
-	p := &problem{
-		severity: models.SeverityWarning, confidence: models.ConfidencePossible,
-		explanation: "This host does not know the issuer, so the chain is unverified.",
-		cause:       "A private CA whose root is not served, or a missing intermediate.",
-		remediation: "Rerun with --ca-file pointing to your root CA certificate.",
+	p := &Problem{
+		Severity: models.SeverityWarning, Confidence: models.ConfidencePossible,
+		Explanation: "This host does not know the issuer, so the chain is unverified.",
+		Cause:       "A private CA whose root is not served, or a missing intermediate.",
+		Remediation: "Rerun with --ca-file pointing to your root CA certificate.",
 	}
 	switch {
 	case selfSigned && len(chain) == 1:
-		p.confidence = models.ConfidenceConfirmed
-		p.explanation = "The server certificate is self-signed. Each client must trust it."
-		p.cause = "No certificate authority issued it."
-		p.remediation = "Issue the certificate from a CA your clients trust."
-		r.add(id, "certificate", title, "", "self-signed server certificate", p, view, issuer)
+		p.Confidence = models.ConfidenceConfirmed
+		p.Explanation = "The server certificate is self-signed. Each client must trust it."
+		p.Cause = "No certificate authority issued it."
+		p.Remediation = "Issue the certificate from a CA your clients trust."
+		r.Add(id, "certificate", title, "", "self-signed server certificate", p, view, issuer)
 	case selfSigned:
 		roots, inter := x509.NewCertPool(), x509.NewCertPool()
 		roots.AddCert(top)
@@ -314,17 +314,17 @@ func privateCA(r *recorder, chain []*x509.Certificate, at time.Time, view models
 		}
 		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: at,
 			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
-			p.severity, p.confidence = models.SeverityHigh, models.ConfidenceConfirmed
-			p.explanation = "The served certificates do not form a valid chain."
-			p.cause = "Wrong, expired or unrelated CA certificates are served."
-			p.remediation = "Correct the certificate or its issuing chain."
-			r.add(id, "certificate", title, "", "served chain is broken", p, view, issuer, ev("x509", "%v", err))
+			p.Severity, p.Confidence = models.SeverityHigh, models.ConfidenceConfirmed
+			p.Explanation = "The served certificates do not form a valid chain."
+			p.Cause = "Wrong, expired or unrelated CA certificates are served."
+			p.Remediation = "Correct the certificate or its issuing chain."
+			r.Add(id, "certificate", title, "", "served chain is broken", p, view, issuer, ev("x509", "%v", err))
 			return
 		}
-		r.add(id, "certificate", title, models.StatusInfo,
+		r.Add(id, "certificate", title, models.StatusInfo,
 			"private CA: chain is valid, this host does not trust the root", nil, view, issuer)
 	default:
-		r.add(id, "certificate", title, "", "cannot verify: issuer unknown to this host", p, view, issuer)
+		r.Add(id, "certificate", title, "", "cannot verify: issuer unknown to this host", p, view, issuer)
 	}
 }
 

@@ -9,7 +9,7 @@ Unattended runs need `--yes`.
 
 Read-only diagnostic agent for Active Directory and OpenLDAP.
 
-**Status: Phase 2. Active network checks work. Server configuration is not inspected.**
+**Status: all phases built. Windows inspection is untested on real Windows.**
 
 ## Run on a server
 
@@ -29,7 +29,7 @@ irm https://github.com/OWNER/REPO/releases/latest/download/run.ps1 | iex
 & ([scriptblock]::Create((irm https://github.com/OWNER/REPO/releases/latest/download/run.ps1))) --target dc01
 ```
 
-Reports are saved as `ldaplens-reports/report-<time>.json`. Linux uses the current folder. Windows uses your home folder.
+Reports are saved as `ldaplens-reports/report-<time>.json` and `.html`. Linux uses the current folder. Windows uses your home folder.
 
 ## Publish a release
 
@@ -79,10 +79,13 @@ For Windows, set `GOOS=windows` and add `.exe`.
 | `--ca-file F` | Trust these roots instead. |
 | `--timeout D` | Per operation. Default 5s. |
 | `--output DIR` | Report directory. Default `ldaplens-reports`. |
-| `--format json` | Only JSON exists today. |
-| `--deep` | Also test each TLS 1.2 cipher. |
+| `--format F` | `all` (default), `json` or `html`. |
+| `--deep` | More ciphers. 7 days of logs. |
 | `--plan` | Show operations, then exit. |
 | `--yes` | Skip the consent prompt. |
+| `--local` | Inspect this server even with `--target`. |
+| `--no-logs` | Do not read logs or events. |
+| `--check-key` | Linux: match private key to certificate. |
 | `--version` | Print version. |
 
 | Exit code | Meaning |
@@ -93,51 +96,38 @@ For Windows, set `GOOS=windows` and add `.exe`.
 | 3 | Consent not given |
 | 130 | Cancelled |
 
-Elevation is not needed. No credentials are ever sent.
+Use `sudo` or an Administrator shell for local inspection.
+No credentials are ever sent.
 
 ## Layout
 
 | Path | Role |
 |---|---|
-| `cmd/ldaplens` | CLI |
+| `cmd/ldaplens` | CLI and security notice |
 | `internal/models` | Report schema 1.1 |
 | `internal/platform` | Host detection |
-| `internal/collectors` | Collector interface |
-| `internal/engine` | Runner and environment checks |
 | `internal/checks` | DNS, TCP, TLS, certificate, LDAP |
-| `internal/ldapwire` | Anonymous RootDSE and StartTLS |
-| `internal/analysis` | Finding order and recommendations |
-| `internal/reporting` | JSON output |
+| `internal/collectors/linux` | OpenLDAP inspection |
+| `internal/collectors/windows` | AD inspection and PowerShell |
+| `internal/sysexec` | The only process runner |
+| `internal/analysis` | Root causes and recommendations |
+| `internal/reporting` | JSON and HTML |
 
 ## Design decisions
 
-- Standard library only. A tiny LDAP client replaces go-ldap.
+- Standard library only.
 - TLS probes skip verification. Certificates are judged separately.
-- Registry reads replace PowerShell for Windows detection.
-- Detection logic is pure, so it tests anywhere.
-- Unimplemented areas appear as `SKIPPED`.
+- Commands are fixed constants in one package.
+- Missing data is `SKIPPED`, never a pass or fail.
 
 ## Known limitations
 
-- Windows code compiles but has never run.
-- Windows reports keep the folder's ACL.
-- Windows 11 may report itself as Windows 10.
+- Windows inspection and launcher never ran on real Windows.
+- `linux/arm64` is untested.
+- The release workflow is untested.
 - Cipher tests cover only suites Go offers.
-- SSL 2 and SSL 3 are not tested.
 - Revocation is not checked.
-- Signing and channel binding are untested.
-- Local listeners are not enumerated.
-- Windows chain checks may use the network.
-- AD service state is unknown until Phase 4.
-- Samba AD detection is not implemented.
-- Containerized directory services may be missed or misattributed.
-- The release workflow has not run yet.
-- Windows launcher has never run.
-
-## Roadmap
-
-1. Foundation. Done.
-2. Network, TLS, certificate and LDAP checks. Done.
-3. Linux OpenLDAP collector.
-4. Windows AD collector.
-5. Analysis and HTML. Distribution is done.
+- LDAP binds are not tested.
+- Firewall rule order is not evaluated.
+- Samba AD and 389 DS are not inspected.
+- SUSE, RHEL and Rocky are untested.

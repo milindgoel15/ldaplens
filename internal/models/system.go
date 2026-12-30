@@ -39,6 +39,7 @@ type System struct {
 	NativeArchitecture string             `json:"native_architecture,omitempty"`
 	Hostname           string             `json:"hostname,omitempty"`
 	Elevated           *bool              `json:"elevated,omitempty"` // nil means unknown
+	SystemRoot         string             `json:"-"`
 	Environment        Environment        `json:"environment"`
 	DirectoryService   string             `json:"directory_service"`
 	DirectoryServices  []DirectoryService `json:"directory_services"`

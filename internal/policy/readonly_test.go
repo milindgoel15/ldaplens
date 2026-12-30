@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ import (
 
 var (
 	// Never allowed: process execution, HTTP, mail, plugins, raw DLL loading.
-	bannedImports = []string{"os/exec", "net/http", "net/smtp", "net/rpc", "plugin", "golang.org/x/sys/windows"}
+	bannedImports = []string{"net/http", "net/smtp", "net/rpc", "plugin", "golang.org/x/sys/windows"}
 	banned        = []string{
 		"os.StartProcess", "os.Setenv", "os.Getenv", "os.LookupEnv", "os.Environ", "os.ExpandEnv",
 		"syscall.Exec", "syscall.ForkExec", "syscall.StartProcess", "syscall.CreateProcess",
@@ -51,6 +52,9 @@ func TestSecurityContract(t *testing.T) {
 		for _, imp := range f.Imports {
 			name, _ := strconv.Unquote(imp.Path.Value)
 			first, _, _ := strings.Cut(name, "/")
+			if name == "os/exec" && !strings.HasPrefix(rel, "internal/sysexec/") {
+				t.Errorf("%s imports os/exec", rel)
+			}
 			if slices.Contains(bannedImports, name) || strings.Contains(first, ".") {
 				t.Errorf("%s imports %s", rel, name)
 			}
@@ -92,5 +96,35 @@ func TestNoThirdPartyModules(t *testing.T) {
 	}
 	if strings.Contains(string(b), "require") {
 		t.Error("go.mod gained a dependency; review it and update SECURITY.md")
+	}
+}
+
+// Scripts may read the system. They must never change it or go online.
+func TestPowerShellScriptIsReadOnly(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "collectors", "windows", "inspect.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verbs := regexp.MustCompile(`(?i)\b([a-z]+)-([a-z]+)\b`)
+	allowed := []string{"get", "convertto", "foreach", "where", "test", "new"}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, m := range verbs.FindAllStringSubmatch(line, -1) {
+			cmd := m[0]
+			if strings.EqualFold(m[1], "new") && !strings.EqualFold(cmd, "New-Object") {
+				t.Errorf("script uses %s", cmd)
+			}
+			if !slices.Contains(allowed, strings.ToLower(m[1])) && !strings.EqualFold(m[1], "non") {
+				t.Errorf("script uses %s", cmd)
+			}
+		}
+	}
+	for _, bad := range []string{"Invoke-", "DownloadString", "Net.WebClient", "Start-Process", "Add-Type",
+		".SetValue(", ".Delete(", "::Write", "Out-File", "> "} {
+		if strings.Contains(string(b), bad) {
+			t.Errorf("script contains %q", bad)
+		}
 	}
 }

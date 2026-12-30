@@ -12,24 +12,24 @@ import (
 	"ldaplens-audit/internal/models"
 )
 
-func checkRootDSE(r *recorder, rw io.ReadWriter, transport string) {
+func checkRootDSE(r *Recorder, rw io.ReadWriter, transport string) {
 	const id, title = "ldap.rootdse", "LDAP RootDSE"
 	attrs, err := ldapwire.RootDSE(rw)
 	if err != nil {
-		p := &problem{
-			severity: models.SeverityHigh, confidence: models.ConfidenceConfirmed,
-			explanation: "The port accepts connections but did not answer an LDAP query.",
-			cause:       "Not an LDAP service, or the service is unhealthy.",
-			remediation: "Check the directory service and its logs.",
+		p := &Problem{
+			Severity: models.SeverityHigh, Confidence: models.ConfidenceConfirmed,
+			Explanation: "The port accepts connections but did not answer an LDAP query.",
+			Cause:       "Not an LDAP service, or the service is unhealthy.",
+			Remediation: "Check the directory service and its logs.",
 		}
 		var re *ldapwire.ResultError
 		if errors.As(err, &re) {
-			p.severity = models.SeverityWarning
-			p.explanation = "The server speaks LDAP but refused the anonymous query."
-			p.cause = "Server policy restricts anonymous or cleartext access."
-			p.remediation = "No action if this policy is intended."
+			p.Severity = models.SeverityWarning
+			p.Explanation = "The server speaks LDAP but refused the anonymous query."
+			p.Cause = "Server policy restricts anonymous or cleartext access."
+			p.Remediation = "No action if this policy is intended."
 		}
-		r.add(id, "ldap", title, "", "RootDSE query over "+transport+" failed", p, ev("ldap", "%v", err))
+		r.Add(id, "ldap", title, "", "RootDSE query over "+transport+" failed", p, ev("ldap", "%v", err))
 		return
 	}
 	var names []string
@@ -41,14 +41,14 @@ func checkRootDSE(r *recorder, rw io.ReadWriter, transport string) {
 	for _, k := range names {
 		evidence = append(evidence, ev("rootDSE", "%s: %s", k, strings.Join(attrs[k], ", ")))
 	}
-	r.add(id, "ldap", title, models.StatusPass, "answered over "+transport, nil, evidence...)
+	r.Add(id, "ldap", title, models.StatusPass, "answered over "+transport, nil, evidence...)
 }
 
 // plainRootDSE queries an ldap endpoint without TLS.
-func plainRootDSE(ctx context.Context, r *recorder, ep Endpoint, timeout time.Duration) {
+func plainRootDSE(ctx context.Context, r *Recorder, ep Endpoint, timeout time.Duration) {
 	conn, closer, err := dial(ctx, ep.Address(), timeout)
 	if err != nil {
-		r.add("ldap.rootdse", "ldap", "LDAP RootDSE", models.StatusError, "connection failed: "+classifyNetError(err), nil)
+		r.Add("ldap.rootdse", "ldap", "LDAP RootDSE", models.StatusError, "connection failed: "+classifyNetError(err), nil)
 		return
 	}
 	defer closer()

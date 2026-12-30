@@ -19,23 +19,23 @@ type DNS struct {
 func (d DNS) Name() string { return "dns " + d.Host }
 
 func (d DNS) Collect(ctx context.Context, _ models.System) (collectors.Result, error) {
-	r := &recorder{scope: d.Host}
+	r := &Recorder{scope: d.Host}
 	if net.ParseIP(d.Host) != nil {
-		r.add("dns.resolve", "dns", "DNS resolution", models.StatusSkipped, "target is an IP address", nil)
-		return r.result, nil
+		r.Add("dns.resolve", "dns", "DNS resolution", models.StatusSkipped, "target is an IP address", nil)
+		return r.Result, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
 	defer cancel()
 
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", d.Host)
 	if err != nil {
-		r.add("dns.resolve", "dns", "DNS resolution", "", "name does not resolve", &problem{
-			severity: models.SeverityHigh, confidence: models.ConfidenceConfirmed,
-			explanation: "Clients on this host cannot find the server by name.",
-			cause:       "Missing record, wrong DNS server, or resolver failure.",
-			remediation: "Verify the name and this host's DNS configuration.",
+		r.Add("dns.resolve", "dns", "DNS resolution", "", "name does not resolve", &Problem{
+			Severity: models.SeverityHigh, Confidence: models.ConfidenceConfirmed,
+			Explanation: "Clients on this host cannot find the server by name.",
+			Cause:       "Missing record, wrong DNS server, or resolver failure.",
+			Remediation: "Verify the name and this host's DNS configuration.",
 		}, ev("resolver", "%v", err))
-		return r.result, nil
+		return r.Result, nil
 	}
 	var v4, v6 []string
 	for _, ip := range ips {
@@ -55,6 +55,6 @@ func (d DNS) Collect(ctx context.Context, _ models.System) (collectors.Result, e
 	} else {
 		evidence = append(evidence, ev("resolver", "reverse %s: none", ips[0]))
 	}
-	r.add("dns.resolve", "dns", "DNS resolution", models.StatusPass, "name resolves", nil, evidence...)
-	return r.result, nil
+	r.Add("dns.resolve", "dns", "DNS resolution", models.StatusPass, "name resolves", nil, evidence...)
+	return r.Result, nil
 }

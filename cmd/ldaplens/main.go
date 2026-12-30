@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,7 +26,7 @@ import (
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".
-var version = "0.3.1-dev"
+var version = "0.4.0-dev"
 
 const (
 	exitOK        = 0
@@ -47,8 +48,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	fs := flag.NewFlagSet("ldaplens", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	output := fs.String("output", reporting.DefaultDir, "directory for reports")
-	format := fs.String("format", "json", "report format: json (html is not yet implemented)")
-	deep := fs.Bool("deep", false, "also enumerate TLS 1.2 cipher suites")
+	format := fs.String("format", "all", "report format: all, json or html")
+	deep := fs.Bool("deep", false, "more ciphers and 7 days of logs")
+	noLogs := fs.Bool("no-logs", false, "do not read logs or events")
+	checkKey := fs.Bool("check-key", false, "Linux: read the private key in memory to match it")
+	localFlag := fs.Bool("local", false, "also inspect this server when --target is used")
 	yes := fs.Bool("yes", false, "accept the security notice without prompting")
 	planOnly := fs.Bool("plan", false, "print planned operations and exit")
 	showVersion := fs.Bool("version", false, "print version and exit")
@@ -77,8 +81,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stdout, models.ProductName, version)
 		return exitOK
 	}
-	if *format != "json" {
-		fmt.Fprintf(stderr, "unsupported format %q: only json is implemented\n", *format)
+	formats := []string{*format}
+	switch *format {
+	case "all":
+		formats = []string{"json", "html"}
+	case "json", "html":
+	default:
+		fmt.Fprintf(stderr, "unsupported format %q: use all, json or html\n", *format)
 		return exitError
 	}
 
@@ -104,7 +113,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	fmt.Fprintf(stdout, "%s\nVersion %s\n", models.ProductName, version)
-	printNotice(stdout, notice{targets: targets, deep: *deep, output: *output, caFile: *caFile, goos: runtime.GOOS})
+	inspect := len(targets) == 0 || *localFlag
+	printNotice(stdout, notice{targets: targets, deep: *deep, output: *output, caFile: *caFile, goos: runtime.GOOS,
+		inspect: inspect, noLogs: *noLogs, checkKey: *checkKey})
 	if *planOnly {
 		return exitOK
 	}
@@ -131,7 +142,16 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	rep.System = det.System
 	rep.CollectionErrors = append(rep.CollectionErrors, det.Errors...)
 	rep.Checks = append(rep.Checks, engine.EnvironmentChecks(det.System)...)
-	rep.Checks = append(rep.Checks, engine.PendingChecks()...)
+
+	switch local := localCollector(det.System, localOptions{deep: *deep, skipLogs: *noLogs, checkKey: *checkKey}); {
+	case !inspect:
+		rep.Checks = append(rep.Checks, engine.NotInspected("remote audit; add --local to inspect this host")...)
+	case local == nil:
+		rep.Checks = append(rep.Checks, engine.NotInspected("no supported directory service on this host")...)
+	default:
+		fmt.Fprintln(stdout, "Inspecting local server...")
+		engine.Runner{Collectors: []collectors.Collector{local}, Timeout: 3 * time.Minute}.Run(ctx, rep)
+	}
 
 	required := true
 	if len(targets) == 0 {
@@ -168,18 +188,18 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	printCertificates(stdout, rep.Certificates)
 
-	path, err := reporting.WriteJSON(*output, rep)
+	paths, err := reporting.Write(*output, rep, formats...)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return exitError
 	}
 	s := rep.Summary
-	headline := "Audit completed. Server configuration was not inspected."
+	headline := "Audit completed."
 	if rep.Metadata.Interrupted {
 		headline = "Audit cancelled. Partial report saved."
 	}
-	fmt.Fprintf(stdout, "%s\nResults:\n  Passed:   %d\n  Failed:   %d\n  Warnings: %d\n  Skipped:  %d\n  Errors:   %d\nReport:\n  %s\n",
-		headline, s.Passed, s.Failed, s.Warnings, s.Skipped, s.Errors, path)
+	fmt.Fprintf(stdout, "%s\nResults:\n  Passed:   %d\n  Failed:   %d\n  Warnings: %d\n  Skipped:  %d\n  Errors:   %d\nReports:\n  %s\n",
+		headline, s.Passed, s.Failed, s.Warnings, s.Skipped, s.Errors, strings.Join(paths, "\n  "))
 	fmt.Fprintln(stdout, "Treat the report as sensitive infrastructure data.")
 
 	if len(rep.Findings) > 0 {

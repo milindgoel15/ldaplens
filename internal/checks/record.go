@@ -9,19 +9,25 @@ import (
 )
 
 // problem is the analysis attached to a failed or warning check.
-type problem struct {
-	severity    models.Severity
-	confidence  models.Confidence
-	explanation string
-	cause       string
-	remediation string
+type Problem struct {
+	Severity    models.Severity
+	Confidence  models.Confidence
+	Explanation string
+	Cause       string
+	Remediation string
 }
 
-type recorder struct {
+type Recorder struct {
 	scope    string
 	evidence []models.Evidence // added to every check
-	result   collectors.Result
+	Result   collectors.Result
 }
+
+// NewRecorder returns a recorder whose check IDs end in @scope.
+func NewRecorder(scope string) *Recorder { return &Recorder{scope: scope} }
+
+// Ev builds one cleaned evidence item.
+func Ev(source, format string, args ...any) models.Evidence { return ev(source, format, args...) }
 
 func ev(source, format string, args ...any) models.Evidence {
 	return models.Evidence{Source: source, Detail: platform.Clean(fmt.Sprintf(format, args...))}
@@ -29,27 +35,27 @@ func ev(source, format string, args ...any) models.Evidence {
 
 // add records a check. A non-nil problem also records a finding, and the
 // check status then follows its severity.
-func (r *recorder) add(id, category, title string, status models.Status, msg string, p *problem, evidence ...models.Evidence) {
+func (r *Recorder) Add(id, category, title string, status models.Status, msg string, p *Problem, evidence ...models.Evidence) {
 	msg = platform.Clean(msg)
 	if p != nil {
 		status = models.StatusWarning
-		if p.severity == models.SeverityHigh || p.severity == models.SeverityCritical {
+		if p.Severity == models.SeverityHigh || p.Severity == models.SeverityCritical {
 			status = models.StatusFail
 		}
 	}
 	all := append(append([]models.Evidence{}, r.evidence...), evidence...)
 	full := id + "@" + r.scope
-	r.result.Checks = append(r.result.Checks, models.Check{
+	r.Result.Checks = append(r.Result.Checks, models.Check{
 		ID: full, Title: title + " " + r.scope, Category: category,
 		Status: status, Message: msg, Evidence: all,
 	})
 	if p == nil {
 		return
 	}
-	r.result.Findings = append(r.result.Findings, models.Finding{
+	r.Result.Findings = append(r.Result.Findings, models.Finding{
 		ID: full, Title: title + " " + r.scope + ": " + msg, Category: category,
-		Severity: p.severity, Status: status, Confidence: p.confidence,
-		Explanation: p.explanation, Evidence: all, LikelyCause: p.cause,
-		Remediation: p.remediation, RelatedChecks: []string{full},
+		Severity: p.Severity, Status: status, Confidence: p.Confidence,
+		Explanation: p.Explanation, Evidence: all, LikelyCause: p.Cause,
+		Remediation: p.Remediation, RelatedChecks: []string{full},
 	})
 }
