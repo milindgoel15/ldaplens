@@ -23,7 +23,10 @@ func detectHost(r *Result) {
 	}
 	const current = `SOFTWARE\Microsoft\Windows NT\CurrentVersion`
 	r.System.SystemRoot = read(current, "SystemRoot")
+	// Workgroup machines have no domain, so a missing value is not an error.
+	domain, _ := regString(`SYSTEM\CurrentControlSet\Services\Tcpip\Parameters`, "Domain")
 	classifyWindows(windowsFacts{
+		DNSDomain:    domain,
 		ProductName:  read(current, "ProductName"),
 		Build:        read(current, "CurrentBuildNumber"),
 		ProductType:  read(`SYSTEM\CurrentControlSet\Control\ProductOptions`, "ProductType"),

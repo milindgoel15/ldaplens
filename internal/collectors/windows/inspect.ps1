@@ -7,12 +7,18 @@ $ProgressPreference = 'SilentlyContinue'
 
 $result = @{ errors = @() }
 function Section($name, [scriptblock]$body) {
-    try { $result[$name] = & $body }
+    try {
+        # A block with no output must be left out. PowerShell 5.1 would write {}.
+        $value = & $body
+        if ($null -ne $value) { $result[$name] = $value }
+    }
     catch { $result.errors += "${name}: $($_.Exception.Message)" }
 }
 function RegValue($path, $name) {
     $item = Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue
-    if ($null -ne $item) { $item.$name }
+    $value = $null
+    if ($null -ne $item) { $value = $item.$name }
+    return $value
 }
 $ldapPorts = 389, 636, 3268, 3269
 

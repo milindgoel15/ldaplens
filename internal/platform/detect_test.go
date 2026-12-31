@@ -106,6 +106,14 @@ func TestClassifyWindows(t *testing.T) {
 	}
 }
 
+func TestWindowsFQDN(t *testing.T) {
+	r := Result{System: models.System{Hostname: "DC01"}}
+	classifyWindows(windowsFacts{ProductType: "LanmanNT", DNSDomain: "admin.com"}, &r)
+	if r.System.FQDN != "dc01.admin.com" {
+		t.Errorf("%q", r.System.FQDN)
+	}
+}
+
 func TestCleanAndDetect(t *testing.T) {
 	if got := Clean("a\x1b[31m\u202eb\n"); got != "a[31mb" {
 		t.Errorf("Clean = %q", got)

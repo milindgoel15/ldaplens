@@ -77,7 +77,6 @@ Not performed:
   - No LDAP bind, passwords or credentials
   - No report uploads or telemetry
   - No network range scanning
-
   - No private key is stored or reported
 `)
 	if !n.checkKey {

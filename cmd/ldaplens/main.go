@@ -26,7 +26,7 @@ import (
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".
-var version = "0.4.0-dev"
+var version = "0.4.1-dev"
 
 const (
 	exitOK        = 0
@@ -155,7 +155,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 	required := true
 	if len(targets) == 0 {
-		name := det.System.Hostname
+		name := det.System.FQDN
+		if name == "" {
+			name = det.System.Hostname
+		}
 		if name == "" {
 			name = "localhost"
 		}

@@ -109,6 +109,8 @@ func checkProtocols(ctx context.Context, r *Recorder, ep Endpoint, timeout time.
 		switch {
 		case legacy && detail == closedDetail:
 			add(models.StatusInfo, "likely disabled; server closed the connection", nil)
+		case v.version == tls.VersionTLS13 && detail == closedDetail:
+			add(models.StatusInfo, "likely not offered; server closed the connection", nil)
 		case outcome == inconclusive:
 			add(models.StatusInfo, "could not be determined", nil)
 		case legacy && outcome == accepted:

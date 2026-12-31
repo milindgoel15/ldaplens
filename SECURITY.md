@@ -59,7 +59,7 @@ Read [inspect.ps1](internal/collectors/windows/inspect.ps1) first.
 | Linux | Configured certificate and CA files |
 | Linux | Private key: status only. Content only with `--check-key` |
 | Linux | `/etc/ufw/ufw.conf`, `user.rules`, `/etc/default/ufw` |
-| Windows | OS, domain and NTDS service details |
+| Windows | OS, domain, DNS suffix and NTDS service details |
 | Windows | NTDS LDAP policy and Schannel registry values |
 | Windows | LocalMachine and NTDS certificate stores, public data |
 | Windows | Listeners, firewall profiles and LDAP port rules |
@@ -106,7 +106,7 @@ Nothing is uploaded.
 Download first. Verify. Then run. Set your repository and version:
 
 ```sh
-REPO=OWNER/REPO V=v0.4.0
+REPO=OWNER/REPO V=v0.4.1
 base=https://github.com/$REPO/releases/download/$V
 curl -fsSLO $base/ldaplens-linux-amd64
 curl -fsSLO $base/SHA256SUMS
@@ -122,7 +122,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 Provenance: `gh attestation verify ldaplens-linux-amd64 -R OWNER/REPO`.
 
 Rebuild from the same tag with Go 1.27.5. Hashes should match:
-`bash scripts/release.sh v0.4.0 OWNER/REPO`.
+`bash scripts/release.sh v0.4.1 OWNER/REPO`.
 
 The `curl | bash` shortcut checks hashes, not signatures.
 Do not use it where you need proof first.
@@ -150,7 +150,7 @@ Linux arm64 and Windows compile but are untested.
 
 ## Known limitations
 
-- Windows inspection has never run on real Windows.
+- Windows inspection is only partly validated.
 - Firewall rule order is not evaluated.
 - Included `slapd.conf` files are not followed.
 - Revocation is not checked.

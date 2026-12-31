@@ -38,6 +38,7 @@ type System struct {
 	Architecture       string             `json:"architecture"` // architecture of this binary
 	NativeArchitecture string             `json:"native_architecture,omitempty"`
 	Hostname           string             `json:"hostname,omitempty"`
+	FQDN               string             `json:"fqdn,omitempty"`
 	Elevated           *bool              `json:"elevated,omitempty"` // nil means unknown
 	SystemRoot         string             `json:"-"`
 	Environment        Environment        `json:"environment"`

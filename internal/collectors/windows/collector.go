@@ -108,6 +108,53 @@ type data struct {
 	Directory []event `json:"directoryEvents"`
 }
 
+// decode reads each section on its own, so one odd value loses one section
+// and not the whole inspection.
+func decode(raw []byte) (data, []string, error) {
+	var d data
+	var generic map[string]any
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		return d, nil, err
+	}
+	var bad []string
+	for key, value := range generic {
+		one, err := json.Marshal(map[string]any{key: normalize(value)})
+		if err != nil {
+			return d, nil, err
+		}
+		next := d
+		if err := json.Unmarshal(one, &next); err != nil {
+			bad = append(bad, key+": unexpected data, section skipped")
+			continue
+		}
+		d = next
+	}
+	slices.Sort(bad)
+	return d, bad, nil
+}
+
+// normalize undoes two Windows PowerShell 5.1 habits: {} for "no value", and
+// {"value":[...],"Count":n} for some arrays.
+func normalize(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		if len(x) == 0 {
+			return nil
+		}
+		if list, ok := x["value"].([]any); ok && len(x) == 2 && x["Count"] != nil {
+			return normalize(list)
+		}
+		for k := range x {
+			x[k] = normalize(x[k])
+		}
+	case []any:
+		for i := range x {
+			x[i] = normalize(x[i])
+		}
+	}
+	return v
+}
+
 func (c Collector) Collect(ctx context.Context, _ models.System) (collectors.Result, error) {
 	var out collectors.Result
 	raw, err := c.Query(ctx, c.Script())
@@ -118,10 +165,11 @@ func (c Collector) Collect(ctx context.Context, _ models.System) (collectors.Res
 	if start < 0 {
 		return out, errors.New("PowerShell returned no data")
 	}
-	var d data
-	if err := json.Unmarshal(raw[start:], &d); err != nil {
+	d, bad, err := decode(raw[start:])
+	if err != nil {
 		return out, fmt.Errorf("PowerShell output: %w", err)
 	}
+	d.Errors = append(d.Errors, bad...)
 	for _, e := range d.Errors {
 		out.Errors = append(out.Errors, models.CollectionError{Collector: c.Name(), Message: e})
 	}

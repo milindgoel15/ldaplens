@@ -69,3 +69,22 @@ func TestMissingDataIsNeverAVerdict(t *testing.T) {
 		}
 	}
 }
+
+// Shapes seen from Windows PowerShell 5.1 on a real domain controller.
+func TestPowerShell51Shapes(t *testing.T) {
+	d, bad, err := decode([]byte(`{"errors":[],"ntds":{},
+		"protocols":[{"name":"SSL 2.0","enabled":0,"disabledByDefault":{}}],
+		"ciphers":{"value":["A","B"],"Count":2},
+		"listeners":"nonsense",
+		"ldapPolicy":{"signing":{},"channelBinding":1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.NTDS != nil || len(d.Protocols) != 1 || d.Protocols[0].DisabledByDefault != nil ||
+		len(d.Ciphers) != 2 || d.Policy.Signing != nil || *d.Policy.ChannelBinding != 1 {
+		t.Fatalf("%+v", d)
+	}
+	if len(bad) != 1 || d.Listeners != nil {
+		t.Fatalf("bad section not isolated: %v", bad)
+	}
+}
