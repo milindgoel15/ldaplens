@@ -106,7 +106,7 @@ Nothing is uploaded.
 Download first. Verify. Then run. Set your repository and version:
 
 ```sh
-REPO=OWNER/REPO V=v0.4.1
+REPO=OWNER/REPO V=v0.4.2
 base=https://github.com/$REPO/releases/download/$V
 curl -fsSLO $base/ldaplens-linux-amd64
 curl -fsSLO $base/SHA256SUMS
@@ -122,7 +122,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 Provenance: `gh attestation verify ldaplens-linux-amd64 -R OWNER/REPO`.
 
 Rebuild from the same tag with Go 1.27.5. Hashes should match:
-`bash scripts/release.sh v0.4.1 OWNER/REPO`.
+`bash scripts/release.sh v0.4.2 OWNER/REPO`.
 
 The `curl | bash` shortcut checks hashes, not signatures.
 Do not use it where you need proof first.

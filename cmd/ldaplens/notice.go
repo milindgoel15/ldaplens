@@ -182,6 +182,9 @@ func printCertificates(w io.Writer, certs []models.Certificate) {
 			source := "served"
 			if !c.Served {
 				source = "from local trust store, not served"
+				if strings.HasPrefix(c.Endpoint, "store:") || strings.HasPrefix(c.Endpoint, "file:") {
+					source = "installed on this server"
+				}
 			}
 			fmt.Fprintf(w, "  %s (%s)\n", labels[c.Role], source)
 			fmt.Fprintf(w, "    Subject: %s\n    Issuer:  %s\n", c.Subject, c.Issuer)

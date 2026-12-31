@@ -88,3 +88,47 @@ func TestPowerShell51Shapes(t *testing.T) {
 		t.Fatalf("bad section not isolated: %v", bad)
 	}
 }
+
+func TestCipherListAndInactiveProfileRules(t *testing.T) {
+	c := Collector{Now: time.Now, Query: func(context.Context, sysexec.Script) ([]byte, error) {
+		return []byte(`{"ciphers":["TLS_AES_256_GCM_SHA384 TLS_RSA_WITH_3DES_EDE_CBC_SHA"],
+			"firewallProfiles":[{"name":"Public","enabled":"True","defaultInbound":"Block"},{"name":"Domain","enabled":"False","defaultInbound":"Block"}],
+			"firewallRules":[{"name":"a","enabled":"True","action":"Allow","profile":"Any","ports":["3269"]},
+				{"name":"b","enabled":"True","action":"Block","profile":"Domain, Private","ports":["3269"]}]}`), nil
+	}}
+	res, err := c.Collect(context.Background(), models.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range res.Checks {
+		switch check.ID {
+		case "schannel.ciphers@dc":
+			if check.Message != "1 weak suite(s) enabled" {
+				t.Error(check.Message)
+			}
+		case "firewall.port.3269@dc":
+			if check.Status != models.StatusPass {
+				t.Error("rule for a disabled profile was applied")
+			}
+		}
+	}
+}
+
+func TestBlockRuleForSomeSourcesIsNotAWarning(t *testing.T) {
+	c := Collector{Now: time.Now, Query: func(context.Context, sysexec.Script) ([]byte, error) {
+		return []byte(`{"firewallProfiles":[{"name":"Public","enabled":"True","defaultInbound":"Block"}],
+			"firewallRules":[{"name":"allow","enabled":"True","action":"Allow","profile":"Any","ports":["389","636"],"remote":["Any"]},
+				{"name":"one host","enabled":"True","action":"Block","profile":"Any","ports":["389"],"remote":["10.0.0.9"]},
+				{"name":"all","enabled":"True","action":"Block","profile":"Any","ports":["636"],"remote":["Any"]}]}`), nil
+	}}
+	res, err := c.Collect(context.Background(), models.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]models.Status{"firewall.port.389@dc": models.StatusInfo, "firewall.port.636@dc": models.StatusWarning}
+	for _, check := range res.Checks {
+		if w, ok := want[check.ID]; ok && check.Status != w {
+			t.Errorf("%s = %s, want %s", check.ID, check.Status, w)
+		}
+	}
+}

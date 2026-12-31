@@ -103,6 +103,7 @@ type data struct {
 		Action  string   `json:"action"`
 		Profile string   `json:"profile"`
 		Ports   []string `json:"ports"`
+		Remote  []string `json:"remote"`
 	} `json:"firewallRules"`
 	Schannel  []event `json:"schannelEvents"`
 	Directory []event `json:"directoryEvents"`
@@ -285,8 +286,10 @@ func (c Collector) schannel(r *checks.Recorder, d *data) {
 	if d.Ciphers == nil {
 		return
 	}
+	// Split defensively: one element must never hold several suite names.
+	suites := strings.Fields(strings.Join(d.Ciphers, " "))
 	var weak []string
-	for _, n := range d.Ciphers {
+	for _, n := range suites {
 		for _, bad := range []string{"RC4", "3DES", "_DES_", "NULL", "EXPORT"} {
 			if strings.Contains(n, bad) {
 				weak = append(weak, n)
@@ -294,15 +297,20 @@ func (c Collector) schannel(r *checks.Recorder, d *data) {
 			}
 		}
 	}
-	all := checks.Ev("Get-TlsCipherSuite", "%s", strings.Join(d.Ciphers, " "))
+	all := checks.Ev("Get-TlsCipherSuite", "%d suites enabled", len(suites))
+	// Evidence is length limited, so list a few names per line.
+	evidence := []models.Evidence{all}
+	for chunk := range slices.Chunk(weak, 4) {
+		evidence = append(evidence, checks.Ev("weak", "%s", strings.Join(chunk, " ")))
+	}
 	if len(weak) > 0 {
-		r.Add("schannel.ciphers", "schannel", "Cipher suites", "", "weak suites enabled: "+strings.Join(weak, ", "), problem(
+		r.Add("schannel.ciphers", "schannel", "Cipher suites", "", fmt.Sprintf("%d weak suite(s) enabled", len(weak)), problem(
 			models.SeverityWarning, models.ConfidenceConfirmed, "Weak suites can be negotiated.",
-			"Default or policy cipher list.", "Remove weak suites by policy."), all)
+			"Default or policy cipher list.", "Remove weak suites by policy."), evidence...)
 		return
 	}
 	r.Add("schannel.ciphers", "schannel", "Cipher suites", models.StatusInfo,
-		fmt.Sprintf("%d suites enabled", len(d.Ciphers)), nil, all)
+		fmt.Sprintf("%d suites enabled", len(suites)), nil, all)
 }
 
 func (c Collector) certificates(r *checks.Recorder, d *data) {
@@ -373,6 +381,16 @@ func (c Collector) certificates(r *checks.Recorder, d *data) {
 	}
 }
 
+// applies reports whether a rule covers any enabled firewall profile.
+func applies(ruleProfile string, active []string) bool {
+	for _, p := range strings.Split(ruleProfile, ",") {
+		if p = strings.TrimSpace(p); p == "Any" || slices.Contains(active, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c Collector) firewall(r *checks.Recorder, d *data) {
 	if d.Profiles == nil || d.Rules == nil {
 		r.Add("firewall.windows", "firewall", "Windows Firewall", models.StatusSkipped, "not collected", nil)
@@ -393,15 +411,20 @@ func (c Collector) firewall(r *checks.Recorder, d *data) {
 		return
 	}
 	for _, port := range ldapPorts {
-		var allow, block []models.Evidence
+		var allow, block, scoped []models.Evidence
 		for _, rule := range d.Rules {
-			if rule.Enabled != "True" || !slices.Contains(rule.Ports, fmt.Sprint(port)) {
+			if rule.Enabled != "True" || !slices.Contains(rule.Ports, fmt.Sprint(port)) || !applies(rule.Profile, active) {
 				continue
 			}
 			e := checks.Ev("firewall rule", "%s: %s, profile %s", rule.Name, rule.Action, rule.Profile)
-			if rule.Action == "Block" {
+			// Unknown sources count as everyone, so a warning is not lost.
+			everyone := len(rule.Remote) == 0 || slices.Contains(rule.Remote, "Any")
+			switch {
+			case rule.Action == "Block" && everyone:
 				block = append(block, e)
-			} else {
+			case rule.Action == "Block":
+				scoped = append(scoped, checks.Ev("firewall rule", "%s: blocks %s", rule.Name, strings.Join(rule.Remote, ", ")))
+			default:
 				allow = append(allow, e)
 			}
 		}
@@ -415,6 +438,8 @@ func (c Collector) firewall(r *checks.Recorder, d *data) {
 			r.Add(id, "firewall", title, "", "no enabled allow rule names this port", problem(models.SeverityWarning,
 				models.ConfidencePossible, "Remote clients may be blocked. Program based rules were not evaluated.",
 				"Missing inbound allow rule.", fix))
+		case len(scoped) > 0:
+			r.Add(id, "firewall", title, models.StatusInfo, "allowed, but some sources are blocked", nil, append(scoped, allow...)...)
 		default:
 			r.Add(id, "firewall", title, models.StatusPass, "allowed", nil, allow...)
 		}

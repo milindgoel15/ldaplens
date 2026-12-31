@@ -26,7 +26,7 @@ import (
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".
-var version = "0.4.1-dev"
+var version = "0.4.2-dev"
 
 const (
 	exitOK        = 0

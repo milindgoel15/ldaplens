@@ -51,7 +51,8 @@ Section 'protocols' {
         }
     })
 }
-Section 'ciphers' { , @(Get-TlsCipherSuite | ForEach-Object { "$($_.Name)" }) }
+# 5.1 can pipe the whole list as one object, so loop over it instead.
+Section 'ciphers' { , @(foreach ($suite in (Get-TlsCipherSuite)) { "$($suite.Name)" }) }
 Section 'certificates' {
     $found = @()
     foreach ($c in Get-ChildItem -Path Cert:\LocalMachine\My) {
@@ -94,7 +95,8 @@ Section 'firewallRules' {
         foreach ($r in ($f | Get-NetFirewallRule)) {
             if ("$($r.Direction)" -eq 'Inbound') {
                 @{ name = "$($r.DisplayName)"; enabled = "$($r.Enabled)"; action = "$($r.Action)"
-                    profile = "$($r.Profile)"; ports = @($f.LocalPort | ForEach-Object { "$_" }) }
+                    profile = "$($r.Profile)"
+                    remote = @(($r | Get-NetFirewallAddressFilter).RemoteAddress | ForEach-Object { "$_" }); ports = @($f.LocalPort | ForEach-Object { "$_" }) }
             }
         }
     })
