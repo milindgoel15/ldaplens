@@ -9,6 +9,8 @@ Unattended runs need `--yes`.
 
 Read-only diagnostic agent for Active Directory and OpenLDAP.
 
+Made with vibe-coding
+
 ## Run on a server
 
 Linux:
